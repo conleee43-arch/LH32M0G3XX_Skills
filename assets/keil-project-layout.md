@@ -1,6 +1,6 @@
 # keil-project-layout —— Keil 工程组织（三工程实测）
 
-> 来源：三份官方例程的 `.uvprojx` 与目录实读。默认以完整驱动集（MIO_TM1622B 工程 22 个 `.c` 超集）为工程基线；与目标工程实物不一致时以实物为准并申报。
+> 来源：三份官方例程的 `.uvprojx` 与目录实读。**全量 `Drivers/LHL/LH32M0G3x/lib/` 实存 23 个 `.c`**（含 `lh32m0g3x_xlink.c`）；`MIO_TM1622B` 工程组 `lhl` 默认加入其中 **22 个**（`xlink.c` 按需加入），而 `PWM`/`DAC` 例程包快照仅带 **21 个**（缺 `mio.c`/`xlink.c`）。与目标工程实物不一致时以实物为准并申报。
 
 ## 工程目录（三层厂商布局，原样沿用）
 
@@ -13,7 +13,7 @@
 └── Example/LH32M0G3x/<例程名>/
     ├── main.c
     ├── lh32m0xx_it.c            # 中断服务文件（Handler 在此定义）
-    ├── lh32m0xx_lhl.h           # 例程伞形头（封装宏、LHL_UART_PRINTF、库头文件汇集）
+    ├── lh32m0xx_lhl.h           # 例程伞形头（封装宏、LHL_UART_PRINTF、库头文件汇集；官方布局归属各例程目录）
     ├── hardware/                # 可选：板级驱动（如 tm1622b_driver.c/.h）
     └── KEIL/<例程名>.uvprojx    # Keil 工程文件（.uvoptx 为用户选项文件）
 ```
@@ -38,11 +38,12 @@
 固定三组，新建工程照抄组名：
 
 - **组 `user`**（应用代码）：`main.c`、`lh32m0xx_it.c`，外加例程专属板级驱动（如 `hardware/tm1622b_driver.c`）。
-- **组 `lhl`**（LHL 驱动 `.c`，全量基线 22 个，路径 `Drivers/LHL/LH32M0G3x/lib/`）：
-  `lh32m0g3x_adc.c`、`lh32m0g3x_btim.c`、`lh32m0g3x_crc.c`、`lh32m0g3x_dac.c`、`lh32m0g3x_dma.c`、`lh32m0g3x_dmamux.c`、`lh32m0g3x_eeprom.c`、`lh32m0g3x_exti.c`、`lh32m0g3x_flash.c`、`lh32m0g3x_gpio.c`、`lh32m0g3x_i2c.c`、`lh32m0g3x_iwdg.c`、`lh32m0g3x_lptim.c`、`lh32m0g3x_mcal.c`、`lh32m0g3x_mio.c`、`lh32m0g3x_power.c`、`lh32m0g3x_rcc.c`、`lh32m0g3x_rtc.c`、`lh32m0g3x_spi.c`、`lh32m0g3x_timer.c`、`lh32m0g3x_uart.c`、`lh32m0g3x_lhl.c`。（另：`lh32m0g3x_xlink.c` 在部分完整 `lib/` 目录内存在，按需加入。）
+- **组 `lhl`**（全量 `Drivers/LHL/LH32M0G3x/lib/` 共 **23 个 `.c`**；`MIO_TM1622B` 工程组默认加入 **22 个**，`lh32m0g3x_xlink.c` 为第 23 个按需加入）：
+  `lh32m0g3x_adc.c`、`lh32m0g3x_btim.c`、`lh32m0g3x_crc.c`、`lh32m0g3x_dac.c`、`lh32m0g3x_dma.c`、`lh32m0g3x_dmamux.c`、`lh32m0g3x_eeprom.c`、`lh32m0g3x_exti.c`、`lh32m0g3x_flash.c`、`lh32m0g3x_gpio.c`、`lh32m0g3x_i2c.c`、`lh32m0g3x_iwdg.c`、`lh32m0g3x_lptim.c`、`lh32m0g3x_mcal.c`、`lh32m0g3x_mio.c`、`lh32m0g3x_power.c`、`lh32m0g3x_rcc.c`、`lh32m0g3x_rtc.c`、`lh32m0g3x_spi.c`、`lh32m0g3x_timer.c`、`lh32m0g3x_uart.c`、`lh32m0g3x_lhl.c`，另加 `lh32m0g3x_xlink.c`（第 23 个，按需加入）。
 
 注意（对应 P-08）：
-- 部分例程 `lib/` 仅有 21 个 `.c`（缺 `mio.c`/`xlink.c`）。遇到链接报错，先核查“文件是否在 `lib/`”与“工程组里是否已加入”。
+- 完整 `lib/` 实存 **23 个 `.c`**，`MIO_TM1622B` 工程组加了 22 个（未加或单列 `xlink.c`），部分 `PWM`/`DAC` 例程包仅带 **21 个 `.c`**（缺 `mio.c`/`xlink.c`）。遇到链接报错，先核查“文件是否在 `lib/`”与“工程组里是否已加入”。
+- **伞形头 `lh32m0xx_lhl.h` 归属说明**：官方三层工程中应位于各例程私有目录 `Example/LH32M0G3x/<例程名>/lh32m0xx_lhl.h`（按例程定制封装宏与 `LHL_UART_PRINTF`）；若某些独立提取快照中存在 `Drivers/lh32m0xx_lhl.h`，仅为参考副本，新建工程时须放回例程目录并核对宏定义。
 - 按需裁剪未用外设 `.c` 时须在工程说明记录，不可静默删减。
 
 - **组 `startup`**：`Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s` ＋ `Device/LH32M0G3x/system_lh32m0g3x.c`。向量名以此启动文件为唯一真源（硬约束 8）。

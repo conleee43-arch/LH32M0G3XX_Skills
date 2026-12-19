@@ -4,7 +4,7 @@
 
 ## 端口与 `GPIO_InitTypeDef`（`lh32m0g3x_gpio.h` 实读）
 
-- 端口实例：`pGPIO0`、`pGPIO1`、`pGPIO2`（对应 P0/P1/P2）。**硬件单端口寄存器仅 8 位（0–7）**（RM PreB §6.2：`CON0` 仅含 `PORTx_0_SEL..7_SEL`，`OE/PUE/PDE/OD/IE/SMT` 均为 `[7:0]`），实际引出为 **`P0.0–P0.7`、`P1.0–P1.7`、`P2.0–P2.4`**（其中 `P2.3`=SWCLK、`P2.4`=SWDIO）。
+- 端口实例：`pGPIO0`、`pGPIO1`、`pGPIO2`（对应 P0/P1/P2）。**硬件单端口寄存器仅 8 位（0–7）**（RM PreB §6.2：`CON0` 仅含 `PORTx_0_SEL..7_SEL`，`OE/PUE/PDE/OD/IE/SMT` 均为 `[7:0]`）；驱动头文件与最大封装（**QFN48**）引出上限为 **`P0.0–P0.7`、`P1.0–P1.7`、`P2.0–P2.4`**（其中 `P2.3`=SWCLK、`P2.4`=SWDIO）。**QFN40（如 LH32M0G314）/ QFN32 实际引出脚更少，分配前须以对应封装 Datasheet Pre.D 逐脚复核。**
 - **警告（UB 风险）**：`lh32m0g3x_gpio.h` 虽遗留 `GPIO_PIN_8..15` 宏与 `0~15` 注释，但 `lh32m0g3x_gpio.c` 对 `CON0` 执行 `(uint32_t)0xf << (pinpos * 4)`，`pinpos >= 8` 时移位量 `>= 32`，构成 C 语言未定义行为（UB）；严禁使用 8–15。
 - `LHL_GPIO_Init(pGPIOx, &GPIO_InitStructure)`，字段：`Pin`（`GPIO_PIN_n`）、`Mode`、`Current`、`Pull`、`SchmittTrigger`、`Alternate`。
 - 已验取值：`Mode = GPIO_MODE_OUTPUT_PP / GPIO_MODE_INPUT`；`Current = GPIO_CURRENT_4mA`；`Pull = GPIO_NOPULL`；`SchmittTrigger = ENABLE/DISABLE`（UART RX 开、TX 关）。
@@ -29,7 +29,7 @@ AF 宏命名：`GPIO<口>_<脚>_AF_<功能>`，普通 GPIO 为 `GPIOx_AF_GPIO`�
 
 | 模拟功能 | 物理脚/通道 | 要点 |
 |---|---|---|
-| `AIN0`–`AIN11` | ADC 输入通道（`ADC0/1_AINP/AINM_AINn`） | `ADC1` 另有内部通道 `TEMPP/TEMPN`、`DACP/DACN`、`LOOPP/LOOPN`、`AVDDP/AVDDN`、`IOVDDP/IOVDDN`；具体封装实际引出通道以对应 Datasheet 为准（例如需核对 LH32M0G314/QFN40 是否无 `AIN11`） |
+| `AIN0`–`AIN11` | ADC 输入通道（`ADC0/1_AINP/AINM_AINn`） | `ADC1` 另有内部通道 `TEMPP/TEMPN`、`DACP/DACN`、`LOOPP/LOOPN`、`AVDDP/AVDDN`、`IOVDDP/IOVDDN`；**LH32M0G314（QFN40）无 `AIN11` 物理引脚引出**（仅引出 `AIN11` 的更大封装如 QFN48 可用，按 Datasheet 复核） |
 | `FILTER` | QFN40 pin24（`AIN10/FILTER/HART`，其它封装按 Datasheet 核对） | DAC 电流/滤波模式 HART 通路滤波脚，接 `CHART`/`CFILTER`（RM §13.3.1/§13.3.2 图 26/27）；启用后 **`AIN10` 不可再作 ADC 输入或 IEXC 输出**，数字功能不得占用 |
 | `FB` | QFN40 pin23（`AIN9/FB`，其它封装按 Datasheet 核对） | 双身份脚：DAC 电压模式须片外短接 DAC 输出（QFN40 pin17，此时 **`AIN9` 不可再作 ADC 输入**）；电流模式为电流阱采样点（RM §13.3.1/§13.3.2，P-03） |
 | DAC 输出 | QFN40 pin17（`DAC/OWI1`，其它封装按 Datasheet 核对） | DAC 输出与 `OWI1` 复用，用 DAC 则不可再用 `OWI1` |

@@ -7,7 +7,7 @@
  *   - IWDG 首行处理与注释：同上文件 main() 首行（三工程同款范式）
  * 改写点：模板化处理——加 LH32 MANIFEST 块、业务占位符 /*@@ ... @@*/；
  *   LHL_UART_PRINTF 须在工程伞形头 lh32m0xx_lhl.h（或编译宏 -D）中定义；
- *   已验证函数体未改动。
+ *   原例程函数体仅按纪律补齐 LHL_UART_Init 返回值检查，其余未改动。
  * 使用：复制到目标工程 Example 目录改名 main.c，按 /*@@ @@*/ 填业务；
  *   时钟如需 16MHz 见 references/clock-rcc.md 变体 B。
  * 编码：UTF-8 无 BOM（与厂商文件头口径一致）。
@@ -138,7 +138,12 @@ void UART0_Config(void)
     UART_InitStructure.UART_WordLength = UART_WordLength_8b;
     UART_InitStructure.UART_StopBits   = UART_StopBits_1;
     UART_InitStructure.UART_Parity     = UART_Parity_None;
-    LHL_UART_Init(pUART0, &UART_InitStructure);
+    if (LHL_UART_Init(pUART0, &UART_InitStructure) != LHL_OK)
+    {
+        while(1)
+        {
+        }
+    }
 }
 
 /*********************************End of File**********************************/

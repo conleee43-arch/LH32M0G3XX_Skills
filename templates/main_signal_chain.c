@@ -78,7 +78,7 @@ int main(void)
     ADC_Config();
 
     /* 4. DAC 环路输出：变送器默认电流模式。
-       若先验电压输出，把本行换成 DAC_Config_VoltageMode()（已验证写法）。 */
+       若先验电压输出，把本行换成 DAC_Config_VoltageMode()（官方例程/源码复核，无本仓库独立上板记录）。 */
     DAC_Config_CurrentMode();
     Loop_SetCurrent_mA(4.0f); /* 上电默认环路 4mA（零点） */
 
@@ -163,7 +163,12 @@ void UART0_Config(void)
     UART_InitStructure.UART_WordLength = UART_WordLength_8b;
     UART_InitStructure.UART_StopBits   = UART_StopBits_1;
     UART_InitStructure.UART_Parity     = UART_Parity_None;
-    LHL_UART_Init(pUART0, &UART_InitStructure);
+    if (LHL_UART_Init(pUART0, &UART_InitStructure) != LHL_OK)
+    {
+        while(1)
+        {
+        }
+    }
 }
 
 /******************************************************************************

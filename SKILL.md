@@ -64,7 +64,7 @@ description: 当需要为苏州领慧立芯（Legend Semi）LH32M0G3XX 系列 Co
 ## 硬约束清单（不可协商）
 
 1. **main 首行处理 IWDG**：上电默认使能约 20s 复位（RM §17.3.1），首句 `LHL_IWDG_Stop()` 或正式 Start＋主循环喂狗。
-2. **引脚分配表先行**：先表后码，单独核对 `AIN9/FB`（QFN40 pin23）、`DAC/OWI1`（QFN40 pin17）与 `AIN10/FILTER/HART`（QFN40 pin24）复用冲突（其它封装以对应 Datasheet 为准）。
+2. **引脚分配表先行**：先表后码，单独核对 `AIN9/FB`（QFN40 pin23）、`DAC/OWI1`（QFN40 pin17）与 `AIN10/FILTER/HART`（QFN40 pin24）复用冲突（其它封装以对应 Datasheet 为准）；**LH32M0G314（QFN40）无 `AIN11` 物理引脚引出**。
 3. **寄存器与魔数必引章节**：标明 `RM PreB §x.x.x`，手册未载写“手册未载”并停报。
 4. **API 与返回值以实读为准**：第 0.5 步未实读函数禁入代码，必查返回值入口禁裸调。
 5. **未验证范围显式声明**：不提前升格未验证配方。
@@ -102,13 +102,13 @@ depends: lh32m0g3x_dac.c, lh32m0g3x_adc.c, lh32m0g3x_lhl.c
 === END MANIFEST === */
 ```
 
-## 交付四件套
+## 交付四件套（按模式路由区分必出/豁免）
 
-1. **代码**：工程 `.c/.h`（带 MANIFEST）＋自检结果（validator 输出＋人工硬约束核对）。
-2. **引脚分配表**：数字脚（`P口.脚/AF/接向`）与模拟脚（`AINx/FILTER/FB/LOOPN/IEXC`）分两栏，含 SWD 预留与冲突结论。
-3. **接线/板级确认表**：`CHART` 1nF、`CFILTER` 47nF、NPN＋50Ω 电流阱、FB 短接与否、IEXC 与环路回流分离、AVDD 电压条件。
-4. **烧录与验证说明**：Keil 打开路径、SWD 烧录方式、未编译/未上板声明、编译检查单与串口/示波器首测点。
-- **纪律档另加三件**：ISR 共享变量表、IWDG 喂狗点说明、Flash/RAM 估算方法（按 `.map` 口径待编译回填）。
+1. **代码**：工程 `.c/.h`（**纪律档必带 MANIFEST；快速生成免 MANIFEST**）＋自检结果（validator `--strict` 输出＋人工硬约束核对）。
+2. **引脚分配表**（**全模式必出**）：数字脚（`P口.脚/AF/接向`）与模拟脚（`AINx/FILTER/FB/LOOPN/IEXC`）分两栏，含 SWD 预留与冲突结论。
+3. **接线/板级确认表**（**纪律档必出；快速生成免**）：`CHART` 1nF、`CFILTER` 47nF、NPN＋50Ω 电流阱、FB 短接与否、IEXC 与环路回流分离、AVDD 电压条件。
+4. **烧录与验证说明**（**全模式必含未编译/未上板声明**）：Keil 打开路径、SWD 烧录方式、未编译/未上板声明、编译检查单与串口/示波器首测点。
+- **纪律档另加三件**（**快速生成免**）：ISR 共享变量表、IWDG 喂狗点说明、Flash/RAM 估算方法（按 `.map` 口径待编译回填）。
 
 ## 防合理化自检（Rationalization Table & Red Flags）
 
