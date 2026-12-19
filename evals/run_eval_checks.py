@@ -42,19 +42,46 @@ def read_skill_name(skill_md_path=SKILL_MD):
     return m.group(1) if m else ""
 
 
+def parse_validator_version(stdout):
+    """从 validate_lh32.py --version 输出中精确提取 x.y.z 版本号。"""
+    m = re.match(r"^lh32m0g3xx-validator\s+(\d+\.\d+\.\d+)\s*$", stdout.strip())
+    return m.group(1) if m else ""
+
+
+def validate_version_sync(evals_version, validator_stdout):
+    """严格校验 evals.json 版本号为 x.y.z 且与 validator --version 完全相等。"""
+    if not isinstance(evals_version, str) or not re.match(r"^\d+\.\d+\.\d+$", evals_version):
+        return False, f"evals.json version 格式非法：{evals_version!r}（须为 x.y.z）"
+    actual = parse_validator_version(validator_stdout)
+    if not actual:
+        return False, f"validator --version 输出格式异常：{validator_stdout.strip()!r}"
+    if evals_version != actual:
+        return False, f"version-mismatch: evals.json={evals_version!r} != validator={actual!r}"
+    return True, actual
+
+
 def validate_evals_data(data, expected_skill_name):
-    """严格校验 evals.json：skill 名一致、ID 唯一且非空、关键字符串/列表非空。"""
+    """严格校验 evals.json：顶层字段、版本格式、skill 名一致、ID 唯一、pressures/context_assumptions 完整。"""
     errors = []
     if not isinstance(data, dict):
         return ["evals.json 顶层必须为对象"]
     if expected_skill_name and data.get("skill") != expected_skill_name:
         errors.append(f"skill 字段不匹配：evals={data.get('skill')!r} != SKILL.md={expected_skill_name!r}")
+    desc = data.get("description")
+    if not isinstance(desc, str) or not desc.strip():
+        errors.append("description 必须为非空字符串")
+    ver = data.get("version")
+    if not isinstance(ver, str) or not re.match(r"^\d+\.\d+\.\d+$", ver):
+        errors.append(f"version 必须匹配 x.y.z 格式，实际为 {ver!r}")
     evals = data.get("evaluations")
     if not isinstance(evals, list) or not evals:
         errors.append("evaluations 必须为非空列表")
         return errors
 
-    required_keys = {"id", "category", "skills", "query", "expected_behavior", "forbidden_rationalizations"}
+    required_keys = {
+        "id", "category", "pressures", "skills", "query",
+        "context_assumptions", "expected_behavior", "forbidden_rationalizations",
+    }
     seen_ids = set()
     for idx, item in enumerate(evals):
         if not isinstance(item, dict):
@@ -70,16 +97,36 @@ def validate_evals_data(data, expected_skill_name):
             errors.append(f"发现重复评估场景 id: {ev_id}")
         else:
             seen_ids.add(ev_id)
+        label = ev_id or str(idx)
         for sk in ("category", "query"):
             val = item.get(sk)
             if not isinstance(val, str) or not val.strip():
-                errors.append(f"{ev_id or idx}.{sk} 必须为非空字符串")
+                errors.append(f"{label}.{sk} 必须为非空字符串")
         for lk in ("skills", "expected_behavior", "forbidden_rationalizations"):
             val = item.get(lk)
             if not isinstance(val, list) or not val:
-                errors.append(f"{ev_id or idx}.{lk} 必须为非空列表")
+                errors.append(f"{label}.{lk} 必须为非空列表")
             elif any(not isinstance(x, str) or not x.strip() for x in val):
-                errors.append(f"{ev_id or idx}.{lk} 含空字符串或非字符串项")
+                errors.append(f"{label}.{lk} 含空字符串或非字符串项")
+        if expected_skill_name and isinstance(item.get("skills"), list):
+            if expected_skill_name not in item["skills"]:
+                errors.append(f"{label}.skills 未包含目标 skill {expected_skill_name!r}")
+        pressures = item.get("pressures")
+        if not isinstance(pressures, list):
+            errors.append(f"{label}.pressures 必须为列表")
+        elif any(not isinstance(x, str) or not x.strip() for x in pressures):
+            errors.append(f"{label}.pressures 含空字符串或非字符串项")
+        elif item.get("category") == "discipline-pressure" and not pressures:
+            errors.append(f"{label}.pressures 在 discipline-pressure 场景下不可为空")
+        ctx_a = item.get("context_assumptions")
+        if not isinstance(ctx_a, dict) or not ctx_a:
+            errors.append(f"{label}.context_assumptions 必须为非空对象")
+        else:
+            for ck, cv in ctx_a.items():
+                if not isinstance(ck, str) or not ck.strip():
+                    errors.append(f"{label}.context_assumptions 含空键或非字符串键")
+                if cv is None or (isinstance(cv, str) and not cv.strip()):
+                    errors.append(f"{label}.context_assumptions[{ck!r}] 不可为空值")
     return errors
 
 
@@ -107,11 +154,12 @@ def main():
         [sys.executable, "-B", VALIDATOR, "--version"],
         capture_output=True, text=True, encoding="utf-8",
     )
-    if ver_proc.returncode != 0 or data.get("version") not in ver_proc.stdout:
-        failures.append(f"version-mismatch: evals.json={data.get('version')} validator={ver_proc.stdout.strip()}")
-        print("FAIL version-sync")
+    ver_ok, ver_msg = validate_version_sync(data.get("version"), ver_proc.stdout)
+    if ver_proc.returncode != 0 or not ver_ok:
+        failures.append(f"version-sync: {ver_msg}")
+        print(f"FAIL version-sync: {ver_msg}")
     else:
-        print(f"PASS version-sync: {data.get('version')}")
+        print(f"PASS version-sync: {ver_msg}")
 
     # 2. 严格校验 Schema（ID 唯一、字段非空、skill 名与 SKILL.md 一致）
     schema_errors = validate_evals_data(data, read_skill_name())

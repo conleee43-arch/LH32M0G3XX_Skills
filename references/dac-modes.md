@@ -35,12 +35,12 @@
 |---|---|---|---|---|
 | `Output_Mode` | `DAC_OUTPUT`=0、`OWI_OUTPUT`=1、`PWM_VOLTAGE_OUTPUT`=2、`PWM_DIGITAL_OUTPUT`=6 | `OUT_MODE[7:5]` | §13.3.1/§13.3.3/§13.4 | 枚举值非连续（0/1/2/6），照抄头文件；**注意：`PWM_DIGITAL_OUTPUT = 6`（`3'b110`）在 RM PreB §13.4（p.138）标注为“保留”**，启用前须向原厂核实正式版手册 |
 | `DAC_Mode` | `DAC_VOLTAGE_MODE`=0、`DAC_CURRENT_MODE`=1 | `DAC_MODE[4]` | §13.3.1/§13.3.2 | 牵动 FB 接法与 FILTER 要求 |
-| `DAC_Voltage_Range` | `5V`=0、`2P5V`=1、`1P2V`=2、`AVDD`=3 | `DAC_Range[2:1]` | §13.3.1/§13.4 | 5V 绝对档条件见 P-04；AVDD 档随 AVDD（RM PreB p.138 误印为 `0x1=AVDD`，以头文件枚举 `3` 为准） |
-| `CLoad_Capability` | `0_to_100pF`=0、`0_to_25nF`=**4**、`25_to_50nF`=5、`50_to_75nF`=6、`75_to_100nF`=7 | `CLOAD_100NF_EN[15]` + `CLOAD_MODE[14:13]` | §13.3.1/§13.4 | **枚举非连续（0/4/5/6/7），禁按 1/2/3 猜**；电压模式负载仍受 ≤22nF 约束 |
+| `DAC_Voltage_Range` | `DAC_VOLTAGE_RANGE_5V`=0、`DAC_VOLTAGE_RANGE_2P5V`=1、`DAC_VOLTAGE_RANGE_1P2V`=2、`DAC_VOLTAGE_RANGE_AVDD`=3 | `DAC_Range[2:1]` | §13.3.1/§13.4 | 5V 绝对档条件见 P-04；AVDD 档随 AVDD（RM PreB p.138 误印为 `0x1=AVDD`，以头文件枚举 `3` 为准） |
+| `CLoad_Capability` | `DAC_CLOAD_0_to_100pF`=0、`DAC_CLOAD_0_to_25nF`=**4**、`DAC_CLOAD_25_to_50nF`=5、`DAC_CLOAD_50_to_75nF`=6、`DAC_CLOAD_75_to_100nF`=7 | `CLOAD_100NF_EN[15]` + `CLOAD_MODE[14:13]` | §13.3.1/§13.4 | **枚举非连续（0/4/5/6/7），禁按 1/2/3 猜**；电压模式负载仍受 ≤22nF 约束 |
 | `LoopN_Div` | `FunctionalState` | `LOOPN_DIV_EN[12]` | §13.3.2/§13.3.5 | LOOPN 分压电阻使能；**非电流模式 Init 强制改 `DISABLE`** |
 | `Filter` | `FunctionalState` | `DAC_FILTER_EN[9]` | §13.3.2 | 电流/HART 必须 `ENABLE`（开启后约 75kΩ+47nF 截止 ~45Hz，高频电压输出需 `DISABLE`） |
 | `Trigger` | `DAC_TRIGGER_SOFTWARE`=0、`DAC_TRIGGER_HARDWARE` | `HARD_TRIG_EN[8]` | §13.3.4 | 软件触发写 DATA 即更新 |
-| `PWM_Drive_Strength` | `DAC_DRV_STR_WEAKEST / WEAK / STRONG / STRONGEST` | `DAC_PWMDIG_DR[11:10]` | §13.3.3 | 仅数字 PWM 有效；**非该模式 Init 强制最弱档** |
+| `PWM_Drive_Strength` | `DAC_DRV_STR_WEAKEST`=0、`DAC_DRV_STR_WEAK`=1、`DAC_DRV_STR_STRONG`=2、`DAC_DRV_STR_STRONGEST`=3 | `DAC_PWMDIG_DR[11:10]` | §13.3.3 | 仅数字 PWM 有效；**非该模式 Init 强制最弱档** |
 
 **Init 内部行为**：自动先开 AFE（APB2）与 DAC（APB1）时钟，先清 `DAC_EN` 再配置，最后返回 `LHL_OK`。
 

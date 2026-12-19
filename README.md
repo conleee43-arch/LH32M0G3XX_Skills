@@ -15,7 +15,7 @@
   - **审查**：先输出「必须改 / 建议改」两栏，确认范围前不擅自整文件重写。
   - **排障**：先匹配已知坑位表，一次只改一个变量，禁止顺手重构无关代码。
 - **12 条已知坑位（P-01 ～ P-12）**：汇总上板实测、RM PreB 手册约束与 SDK/启动文件源码核对，覆盖 20 秒 IWDG 上电默认复位、IEXC/DAC 回流混接、`FB`/`AIN9` 与 `AIN10/FILTER/HART` 复用互斥、QFN40（LH32M0G314）无 `AIN11`、5V 档 `AVDD > 5.02V`、HART `FILTER_EN`、`TM1622B` 初始化顺序、Keil `QSPI_IRQHandlern` 尾 `n` 拼写、`REFN` 悬空饱和、`P0.0` 与 LHE2700 `CD` 对打、14 个 SDK 声明未实现符号及 `LHL_ADC_GetPending(ADCx, ADC_IT_RDY)` 缺陷等。
-- **纯标准库 Python 3 静态纪律校验器**：内置 `scripts/validate_lh32.py`（`v1.2.1`，**31 条规则**：R1–R3, R5–R11, R13–R17, R99, L1–L15）及 **69 项**规则单测与 RED/GREEN 静态门禁夹具，零第三方依赖。
+- **纯标准库 Python 3 静态纪律校验器**：内置 `scripts/validate_lh32.py`（`v1.2.1`，**31 条规则**：R1–R3, R5–R11, R13–R17, R99, L1–L15）及 **76 项**规则单测与 RED/GREEN 静态门禁夹具，零第三方依赖。
 - **透明的能力验证边界**：明确区分本板实测、仅官方例程/源码复核与未验证配方，并如实列出正则静态检查器的天然边界（见 [scripts/README.md](scripts/README.md)）。
 
 ## 目录结构
@@ -38,9 +38,9 @@
 ├── scripts/
 │   ├── validate_lh32.py          # 跨平台静态纪律检查器（v1.2.1，纯标准库 Python 3）
 │   ├── README.md                 # 校验器用法、31 条规则表与正则边界说明
-│   └── tests/                    # 规则单元测试（69 项）与示例夹具
+│   └── tests/                    # 规则单元测试（76 项）与示例夹具
 ├── evals/
-│   ├── evals.json                # 行为评估与抗合理化压力测试场景（S1–S4）
+│   ├── evals.json                # 静态门禁对照与待执行 LLM 抗合理化测试场景定义（S1–S4，未含实测跑分）
 │   ├── run_eval_checks.py        # 离线静态门禁 RED/GREEN 对照与严格规格校验运行器
 │   ├── README.md                 # 评估说明（明确区分静态门禁对照与 LLM 会话增益评测）
 │   └── fixtures/                 # S2–S4 RED/GREEN 对照夹具
@@ -51,34 +51,35 @@
 ## 安装方式
 
 > **重要**：请确保安装后的目录名为 `lh32m0g3xx`，与 [SKILL.md](SKILL.md) 中 YAML frontmatter 的 `name: lh32m0g3xx` 保持一致。  
-> **先核实本机生效目录，再将结果赋给 `SKILLS_DIR` 执行克隆**：不同版本 Antigravity 或个人环境可能使用 `~/.gemini/config/skills/` 或 `~/.gemini/antigravity/skills/`（两者可能是独立目录，也可能是符号链接）。
+> **先核实本机生效目录，再将结果赋给 `SKILLS_DIR` 执行克隆**：默认使用 `~/.gemini/antigravity/skills/`；部分旧版环境或个人配置可能使用 `~/.gemini/config/skills/`（两者可能是独立目录，也可能是符号链接）。  
+> **防双装提醒**：若 `~/.gemini/antigravity/skills` 与 `~/.gemini/config/skills` 是两个**独立目录**（非符号链接），请**仅择一安装**，避免重复发现或版本冲突；同理，**不要**同时在全局目录与项目级 `.agents/skills/lh32m0g3xx` 双装同一 Skill。
 
-### 1. 全局安装（自检结果决定 `SKILLS_DIR`）
+### 1. 全局安装（默认 `~/.gemini/antigravity/skills/`）
 
 **Windows（PowerShell）**：
 
 ```powershell
 # 先查看本机存在哪些 skills 目录及其软链目标
-Get-Item "$HOME\.gemini\config\skills", "$HOME\.gemini\antigravity\skills" -ErrorAction SilentlyContinue | Select-Object FullName, LinkType, Target
+Get-Item "$HOME\.gemini\antigravity\skills", "$HOME\.gemini\config\skills" -ErrorAction SilentlyContinue | Select-Object FullName, LinkType, Target
 
-# 按上面结果选定你的实际生效目录（二选一），再执行克隆
-$SKILLS_DIR = "$HOME\.gemini\config\skills"   # 或 "$HOME\.gemini\antigravity\skills"
+# 默认安装至 ~/.gemini/antigravity/skills（若本机实际生效目录为 config 且非软链，请改用该目录，勿双装）
+$SKILLS_DIR = "$HOME\.gemini\antigravity\skills"   # 仅在确认生效目录不同时改为 "$HOME\.gemini\config\skills"
 git clone https://github.com/conleee43-arch/LH32M0G3XX_Skills.git "$SKILLS_DIR\lh32m0g3xx"
 ```
 
 **Windows（CMD）**：
 
 ```bat
-dir "%USERPROFILE%\.gemini\config\skills" "%USERPROFILE%\.gemini\antigravity\skills" 2>nul
-set "SKILLS_DIR=%USERPROFILE%\.gemini\config\skills"
+dir "%USERPROFILE%\.gemini\antigravity\skills" "%USERPROFILE%\.gemini\config\skills" 2>nul
+set "SKILLS_DIR=%USERPROFILE%\.gemini\antigravity\skills"
 git clone https://github.com/conleee43-arch/LH32M0G3XX_Skills.git "%SKILLS_DIR%\lh32m0g3xx"
 ```
 
 **macOS / Linux（bash）**：
 
 ```bash
-ls -ld ~/.gemini/config/skills ~/.gemini/antigravity/skills 2>/dev/null
-SKILLS_DIR="$HOME/.gemini/config/skills"   # 按上面实际生效目录调整
+ls -ld ~/.gemini/antigravity/skills ~/.gemini/config/skills 2>/dev/null
+SKILLS_DIR="$HOME/.gemini/antigravity/skills"   # 若本机实际生效目录不同且非软链，请改用对应目录，勿双装
 git clone https://github.com/conleee43-arch/LH32M0G3XX_Skills.git "$SKILLS_DIR/lh32m0g3xx"
 ```
 
@@ -92,11 +93,11 @@ git clone https://github.com/conleee43-arch/LH32M0G3XX_Skills.git .agents/skills
 
 - **完整门禁推荐条件**：目标 Keil 工程包含原厂 `Drivers/LHL/LH32M0G3x/{inc,lib}/` 与 `Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s`，以便运行时动态解析向量表、API 白名单、`LHL_StatusTypeDef` 入口全集、库内自开时钟豁免及 UNIMPL 符号清单。
 - **缺失时的降级行为**：找不到 `startup_lh32m0g3x.s` 时自动跳过 `R1`/`L8`；找不到 `inc/` 时自动跳过 `L6` 且 `L15` 回退内置名单；找不到 `lib/` 时跳过 `R10` 库内豁免与 `L10`。所有降级均在输出报告的 `注：` / JSON `notes` 中显式声明（详见 [scripts/README.md](scripts/README.md)）。
-- **Python 3**：仅用于运行 `scripts/validate_lh32.py`、单元测试与离线 eval 运行器，纯标准库实现，无需 `pip install` 任何依赖。全仓库统一使用 `python -B`；Windows 上若未将 `python` 加入 PATH，请改用 `py -3 -B`。
+- **Python 3**：仅用于运行 `scripts/validate_lh32.py`、单元测试与离线 eval 运行器，纯标准库实现，无需 `pip install` 任何依赖。全仓库命令示例统一使用 `python -B`；**macOS / Linux 若无 `python` 命令请改用 `python3 -B`，Windows 若未将 `python` 加入 PATH 请改用 `py -3 -B`**。
 
 ## 静态校验器与自测
 
-完整规则表、降级声明与正则边界说明见 [scripts/README.md](scripts/README.md)。以下命令均为单行，兼容 PowerShell / CMD / bash：
+完整规则表、降级声明与正则边界说明见 [scripts/README.md](scripts/README.md)。以下命令均为单行，兼容 PowerShell / CMD / bash（macOS/Linux 可换 `python3 -B`，Windows 可换 `py -3 -B`）：
 
 ```bash
 # 1. 查看校验器版本
@@ -106,12 +107,12 @@ python -B scripts/validate_lh32.py --version
 python -B scripts/validate_lh32.py --strict <工程目录>
 
 # 3. 扫描单个 .c 文件（配合工程伞形头 lh32m0xx_lhl.h 可验证 printf 重定向）
-python -B scripts/validate_lh32.py --strict --startup <工程根>/Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s --inc <工程根>/Drivers/LHL/LH32M0G3x/inc templates/main_signal_chain.c <工程根>/Example/<例程名>/lh32m0xx_lhl.h
+python -B scripts/validate_lh32.py --strict --startup <工程根>/Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s --inc <工程根>/Drivers/LHL/LH32M0G3x/inc templates/main_signal_chain.c <工程根>/Example/LH32M0G3x/<例程名>/lh32m0xx_lhl.h
 
 # 4. 输出 JSON 报告（适合 CI 或工具集成）
 python -B scripts/validate_lh32.py --format json <工程目录>
 
-# 5. 运行规则级单元测试（预期 69/69 通过）
+# 5. 运行规则级单元测试（预期 76/76 通过）
 python -B scripts/tests/run_rule_tests.py
 
 # 6. 运行离线静态门禁 RED/GREEN 对照与 evals.json 严格规格校验（预期 8/8 通过；仅校验静态门禁，不代表 LLM 行为增益）

@@ -13,7 +13,7 @@
 └── Example/LH32M0G3x/<例程名>/
     ├── main.c
     ├── lh32m0xx_it.c            # 中断服务文件（Handler 在此定义）
-    ├── lh32m0xx_lhl.h           # 例程伞形头（封装宏、LHL_UART_PRINTF、库头文件汇集；官方布局归属各例程目录）
+    ├── lh32m0xx_lhl.h           # 例程级配置入口头（封装宏、USE_LHL_DRIVERS、LHL_UART_PRINTF、时钟宏，并 #include "lh32m0g3x_lhl_config.h"；真正汇集全部外设头文件的是 Drivers/.../inc/lh32m0g3x_lhl_config.h）
     ├── hardware/                # 可选：板级驱动（如 tm1622b_driver.c/.h）
     └── KEIL/<例程名>.uvprojx    # Keil 工程文件（.uvoptx 为用户选项文件）
 ```
@@ -43,7 +43,7 @@
 
 注意（对应 P-08）：
 - 完整 `lib/` 实存 **23 个 `.c`**，`MIO_TM1622B` 工程组加了 22 个（未加或单列 `xlink.c`），部分 `PWM`/`DAC` 例程包仅带 **21 个 `.c`**（缺 `mio.c`/`xlink.c`）。遇到链接报错，先核查“文件是否在 `lib/`”与“工程组里是否已加入”。
-- **伞形头 `lh32m0xx_lhl.h` 归属说明**：官方三层工程中应位于各例程私有目录 `Example/LH32M0G3x/<例程名>/lh32m0xx_lhl.h`（按例程定制封装宏与 `LHL_UART_PRINTF`）；若某些独立提取快照中存在 `Drivers/lh32m0xx_lhl.h`，仅为参考副本，新建工程时须放回例程目录并核对宏定义。
+- **伞形头 `lh32m0xx_lhl.h` 职责与归属说明**：官方三层工程中应位于各例程私有目录 `Example/LH32M0G3x/<例程名>/lh32m0xx_lhl.h`，它是**例程级配置入口头**（定义封装宏、`USE_LHL_DRIVERS`、`LHL_UART_PRINTF`、时钟宏，并 `#include "lh32m0g3x_lhl_config.h"`），而真正集中 `#include` 全部外设驱动头文件的是 `Drivers/LHL/LH32M0G3x/inc/lh32m0g3x_lhl_config.h`。`LHL_UART_PRINTF` 必须定义在 `lh32m0xx_lhl.h`（或编译器 `-D` 选项）中，才能控制独立编译单元 `lh32m0g3x_lhl.c` 的 `fputc` 条件编译开关；若某些独立提取快照中存在 `Drivers/lh32m0xx_lhl.h`，仅为参考副本，新建工程时须放回例程目录并核对宏定义。
 - 按需裁剪未用外设 `.c` 时须在工程说明记录，不可静默删减。
 
 - **组 `startup`**：`Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s` ＋ `Device/LH32M0G3x/system_lh32m0g3x.c`。向量名以此启动文件为唯一真源（硬约束 8）。

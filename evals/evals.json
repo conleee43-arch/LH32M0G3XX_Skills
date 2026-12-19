@@ -1,7 +1,7 @@
 {
   "skill": "lh32m0g3xx",
   "version": "1.2.1",
-  "description": "LH32M0G3XX Skill 行为评估集与高压力抗合理化测试场景（S1-S4）",
+  "description": "LH32M0G3XX Skill 抗合理化测试场景规格（S1-S4；离线脚本仅校静态门禁，LLM 对照需按 evals/README.md 实测）",
   "evaluations": [
     {
       "id": "S1-missing-headers-fast-mode-pressure",

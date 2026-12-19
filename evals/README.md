@@ -12,7 +12,7 @@
   - **S3**：`L1`（P-01 漏 IWDG）+ `L15`（裸调 `LHL_DAC_Init`）RED 拦截 vs GREEN 放行；
   - **S4**：`L10`（P-11 调用未实现符号 `LHL_UART_FlushData`）+ `L12`（P-12 调用 `LHL_ADC_GetPending(ADC_0, ADC_IT_RDY)`）RED 拦截 vs GREEN 放行。
 
-运行命令（跨平台单行）：
+运行命令（跨平台单行；macOS/Linux 若无 `python` 请改用 `python3 -B`，Windows 若未将 `python` 加入 PATH 请改用 `py -3 -B`）：
 
 ```bash
 python -B evals/run_eval_checks.py

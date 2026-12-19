@@ -31,7 +31,7 @@
 |---|---|---|
 | `Mode` | `ADC_MODE_IDLE / CONTINUOUS_CONVERSION / SINGLE_CONVERSION` | 连续或单次 |
 | `Trigger` | `ADC_TRIGGER_SOFTWARE / HARDWARE` | 启动触发源 |
-| `AINP` / `AINM` | `uint8_t`，填通道枚举 | `ADC0` 用 `ADC0_AINP_AIN0..AIN11 / AVSS / REFP`；`ADC1` 另有 `TEMPP/TEMPN`、`DACP/DACN`、`LOOPP/LOOPN`、`AVDDP/AVDDN`、`IOVDDP/IOVDDN` 内部通道 |
+| `AINP` / `AINM` | `uint8_t`，填通道枚举 | `ADC0` 用 `ADC0_AINP_AIN0..AIN11 / AVSS / REFP`；`ADC1` 另有 `TEMPP/TEMPN`、`DACP/DACN`、`LOOPP/LOOPN`、`AVDDP/AVDDN`、`IOVDDP/IOVDDN` 内部通道。**就地警告**：QFN40（LH32M0G314）确认无 `AIN11` 引出（QFN32 亦不可假设有 `AIN11`；QFN48 未随仓核实 Datasheet）；启用 DAC 电压模式时 `AIN9/FB` 互斥，启用 DAC 滤波/HART 时 `AIN10/FILTER/HART` 互斥 |
 | `PGA` | `ADC_PGA_GAIN_1/2/4/8/16/32/64/128` 或 `ADC_PGA_BYPASS` | 增益或旁路 |
 | `FS` | `ADC_DATA_RATE_t` | 数据率：7813..15 SPS 与 50..2.5 SPS 两组（枚举原样抄头文件）；建立时间/滤波见 §12.3.2.6 |
 | `Code` | `ADC_CODE_UNIPOLAR / BIPOLAR` | 输出码型单/双极性 |
@@ -73,7 +73,7 @@ if (LHL_ADC_PollForConversion(ADC_0, timeout) == LHL_OK)   /* 带超时等待，
 ```c
 LHL_ADC_StartExcitationCurrent(IEXC_SOURCE_t source, IEXC_RANGE_t range, IEXC_CHANNEL_t channel);
 LHL_ADC_StopExcitationCurrent(IEXC_SOURCE_t source);
-LHL_ADC_StartBiasVoltage(VBIAS_CHANNEL_t channel);   /* RM §12.3.1.6，通道位掩码 AIN0..AIN11 */
+LHL_ADC_StartBiasVoltage(VBIAS_CHANNEL_t channel);   /* RM §12.3.1.6，虽为位掩码但限单通道（禁 | 多选）；QFN40 无 AIN11 禁选 BIAS_VOLTAGE_AIN11；DAC 电压/滤波模式禁选 AIN9/AIN10 */
 LHL_ADC_StopBiasVoltage(void);
 LHL_ADC_StartBurnoutCurrent(ADC_ID_t ADCx, BURNOUT_CURRENT_t current);
 LHL_ADC_StopBurnoutCurrent(ADC_ID_t ADCx);
@@ -82,8 +82,8 @@ LHL_ADC_StopBurnoutCurrent(ADC_ID_t ADCx);
 - **激励电流源（RM §12.3.1.5）**：路数 `EXC_CURRENT_SRC0 / SRC1 / DUAL`；档位 `IEXC_RANGE_t` 含 `0/50/100/.../500/600/700/800/900/1000 µA`（原样抄枚举）。
 - **输出通道白名单（`IEXC_CHANNEL_t`）**：LHL 头文件枚举仅允许 **`AIN2, AIN3, AIN4, AIN5, AIN7, AIN8, AIN10, AIN11`**（注：RM §12.3.1.5 文字提及 `AIN6`，但驱动枚举未包含 `AIN6`，以头文件实存枚举为准）。
   - **复用互斥警告（`AIN10/FILTER/HART`）**：RM PreB §13.3.1/§13.3.2 图 26/27 明确 `AIN10` 与 DAC `FILTER/HART` 同脚复用；启用 DAC 滤波或 HART 环路通路时**禁止**对 `EXC_CURRENT_AIN10` 输出 IEXC（validator `L14` 拦截）。
-  - **封装引出差异警告（`AIN11`）**：白名单为驱动全系列枚举；**QFN40（LH32M0G314）无 `AIN11` 物理引脚引出，禁止用于 `EXC_CURRENT_AIN11`**；QFN48 与 QFN32 引出情况以对应型号 Datasheet Pre.D 为准（validator `L14` 按 MANIFEST `mcu` 字段拦截）。
-- **VBIAS 偏置（RM §12.3.1.6）**：偏压 `AVDD/2`，同时只能选一个模拟输入通道输出。
+  - **封装引出差异警告（`AIN11`）**：白名单为驱动全系列枚举；**QFN40（LH32M0G314）已确认无 `AIN11` 物理引脚引出，禁止用于 `EXC_CURRENT_AIN11`**；**QFN32 封装更小亦不可假设有 `AIN11`**；**QFN48 本仓库未随附 Datasheet 物理引脚表（未核实）**，启用前须对照对应型号正式 Datasheet 引脚表逐脚实核（validator `L14` 按 MANIFEST `mcu` 字段拦截）。
+- **VBIAS 偏置（RM §12.3.1.6）**：偏压 `AVDD/2`。**三项就地警告**：① 虽 `VBIAS_CHANNEL_t` 定义为位掩码（`0x0001u..0x0800u`），但 RM §12.3.1.6 明确**同时只能选一个模拟输入通道输出（禁止按位或 `|` 多选）**；② **QFN40（LH32M0G314）无 `AIN11` 物理引出，禁止选用 `BIAS_VOLTAGE_AIN11`**（QFN32 亦不可假设有；QFN48 未随仓核实 Datasheet）；③ 启用 DAC 电压模式时禁止对 `AIN9/FB` 叠加 VBIAS，启用 DAC 滤波/HART 时禁止对 `AIN10/FILTER/HART` 叠加 VBIAS。
 - **烧毁电流**：`0 / 0.5 / 2 / 4 µA`（`BURNOUT_CURRENT_t`），按 ADC 分别开关。
 - **回流铁律（见 P-02）**：IEXC 电流回流片外经负载回 **AGND**，与 DAC 环路回流（`Loop-/LOOPN`）物理上不可混接。
 

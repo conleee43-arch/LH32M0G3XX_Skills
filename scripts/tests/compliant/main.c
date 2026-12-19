@@ -5,6 +5,8 @@ mcu: LH32M0G314
 manual: RM PreB §17.3.1, §13.3.2
 pins: P0.0 (LED, GPIO_OUT), DAC_OUT (VDAC, QFN40 pin17, ANALOG), FILTER (AIN10/FILTER/HART, QFN40 pin24, ANALOG), FB (AIN9/FB, QFN40 pin23, ANALOG), LOOPN (Loop-, ANALOG)
 vectors: UART0_IRQHandler
+clocks: RCC_AHBPeriphClockCmd (示例占位), default HSI
+depends: lh32m0g3x_iwdg.c, lh32m0g3x_gpio.c, lh32m0g3x_uart.c, lh32m0g3x_dac.c
 === END MANIFEST === */
 #include "lh32m0xx_lhl.h"
 volatile unsigned int g_rx_count;

@@ -52,7 +52,7 @@ description: 当需要为苏州领慧立芯（Legend Semi）LH32M0G3XX 系列 Co
 1. **确认硬件信息**：确认具体型号（如 LH32M0G314）、封装（48/40 脚 QFN 等）、时钟源与板级接法（基准/回流/AVDD），未确认项申报假设。
 2. **引脚分配表先行**：在输出任何外设初始化代码**之前**先落 P0/P1/P2＋AF 冲突表，模拟脚（`AINx`/`FILTER`/`FB`/`LOOPN`/DAC）单列一栏。
 3. **生成代码**：给全 Init＋IRQ＋主循环；纪律档每个 `.c`（无论单/多文件）带 `LH32 MANIFEST`。
-4. **自动化与人工自检**：先直接执行静态检查脚本（纪律档带 `--strict`，对话内代码借临时文件单扫；无运行环境须显式声明“未执行 validator”；Windows 若未将 `python` 加入 PATH，请改用 `py -3 -B`）：
+4. **自动化与人工自检**：先直接执行静态检查脚本（纪律档带 `--strict`，对话内代码借临时文件单扫；无运行环境须显式声明“未执行 validator”；macOS/Linux 若无 `python` 请改用 `python3 -B`，Windows 若未将 `python` 加入 PATH 请改用 `py -3 -B`）：
    ```bash
    python -B scripts/validate_lh32.py --strict <工程目录>
    python -B scripts/validate_lh32.py --strict --startup <startup_lh32m0g3x.s> --inc <Drivers/.../inc> <单文件.c>

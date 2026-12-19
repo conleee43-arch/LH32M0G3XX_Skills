@@ -172,6 +172,8 @@ def main():
                 "manual: RM PreB §13.4\n"
                 "pins: (none)\n"
                 "vectors: (none)\n"
+                "clocks: default HSI\n"
+                "depends: (none)\n"
                 "regdirect: DAC CLAMPH (§13.4)\n"
                 "=== END MANIFEST === */\n"
                 "void helper(void) {}\n"
@@ -190,8 +192,8 @@ def main():
         cases_r17 = [
             ("empty.c", "/* === LH32 MANIFEST ===\n=== END MANIFEST === */\nvoid f(void) {}\n"),
             ("missing.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\n=== END MANIFEST === */\nvoid f(void) {}\n"),
-            ("badtrack.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: bad\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
-            ("noreg.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api+reg\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\nregdirect: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+            ("badtrack.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: bad\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\nclocks: default HSI\ndepends: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+            ("noreg.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api+reg\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\nclocks: default HSI\ndepends: (none)\nregdirect: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
         ]
         all_ok = True
         bad_detail = []
@@ -214,10 +216,10 @@ def main():
     extra_checks += 1
     with tempfile.TemporaryDirectory() as td:
         r17_hard = [
-            ("none_mix.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\nregdirect: DAC CLAMPH (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
-            ("if0_eof.c", "void f(void) {}\n#if 0\n/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\n=== END MANIFEST === */\n#endif\n"),
-            ("eof_after_fn.c", "void f(void) {}\n/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\n=== END MANIFEST === */\n"),
-            ("dup_key.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: invalid_xxx\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+            ("none_mix.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\nclocks: default HSI\ndepends: (none)\nregdirect: DAC CLAMPH (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+            ("if0_eof.c", "void f(void) {}\n#if 0\n/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\nclocks: default HSI\ndepends: (none)\n=== END MANIFEST === */\n#endif\n"),
+            ("eof_after_fn.c", "void f(void) {}\n/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\nclocks: default HSI\ndepends: (none)\n=== END MANIFEST === */\n"),
+            ("dup_key.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: invalid_xxx\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\nclocks: default HSI\ndepends: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
         ]
         ok_hard = True
         bad_hard = []
@@ -808,6 +810,277 @@ def main():
     else:
         failures.append("strict: L5 未升 VIOLATION 或退出码非 1")
         print("FAIL strict: L5 未升 VIOLATION 或退出码非 1")
+
+    # 回归 1：startup 路径含 keil 不误选 IAR、IAR 单工程扫子目录、本地 startup 优先、双 IDE 显式提示
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        def _mk_s(path, qspi):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("    DCD __initial_sp\n    DCD Reset_Handler\n" +
+                         "".join(f"    DCD IRQ{i}_Handler\n" for i in range(10)) +
+                         f"    DCD {qspi}\n")
+        # 1a) keil_projects/ 路径下纯 Keil 单工程不得误选 IAR
+        p1 = os.path.join(td, "keil_projects", "app1")
+        _mk_s(os.path.join(p1, "Device", "LH32M0G3x", "KEIL", "startup_lh32m0g3x.s"), "QSPI_IRQHandlern")
+        _mk_s(os.path.join(p1, "Device", "LH32M0G3x", "IAR", "startup_lh32m0g3x.s"), "QSPI_IRQHandler")
+        ex1 = os.path.join(p1, "Example", "App")
+        os.makedirs(os.path.join(ex1, "KEIL"), exist_ok=True)
+        with open(os.path.join(ex1, "KEIL", "app.uvprojx"), "w", encoding="utf-8") as fh:
+            fh.write("<project/>\n")
+        with open(os.path.join(ex1, "it.c"), "w", encoding="utf-8") as fh:
+            fh.write("void QSPI_IRQHandlern(void) {}\n")
+        rc1, rep1, _ = run_validator([ex1], inc=None, use_default_startup=False)
+        ok1 = (rc1 == 0 and os.path.basename(os.path.dirname(rep1.get("startup", ""))) == "KEIL")
+
+        # 1b) IAR 单工程扫 src/it.c，自动识别紧邻父目录下 IAR/*.ewp
+        p2 = os.path.join(td, "iar_app")
+        _mk_s(os.path.join(p2, "Device", "LH32M0G3x", "KEIL", "startup_lh32m0g3x.s"), "QSPI_IRQHandlern")
+        _mk_s(os.path.join(p2, "Device", "LH32M0G3x", "IAR", "startup_lh32m0g3x.s"), "QSPI_IRQHandler")
+        os.makedirs(os.path.join(p2, "Example", "App", "IAR"), exist_ok=True)
+        os.makedirs(os.path.join(p2, "Example", "App", "src"), exist_ok=True)
+        with open(os.path.join(p2, "Example", "App", "IAR", "app.ewp"), "w", encoding="utf-8") as fh:
+            fh.write("<project/>\n")
+        it2 = os.path.join(p2, "Example", "App", "src", "it.c")
+        with open(it2, "w", encoding="utf-8") as fh:
+            fh.write("void QSPI_IRQHandler(void) {}\n")
+        rc2, rep2, _ = run_validator([it2], inc=None, use_default_startup=False)
+        ok2 = (rc2 == 0 and os.path.basename(os.path.dirname(rep2.get("startup", ""))) == "IAR")
+
+        # 1c) 本地 startup_lh32m0g3x.s 优先于祖先 KEIL/
+        p3 = os.path.join(td, "local_pref")
+        _mk_s(os.path.join(p3, "Device", "LH32M0G3x", "KEIL", "startup_lh32m0g3x.s"), "QSPI_IRQHandlern")
+        app3 = os.path.join(p3, "app")
+        _mk_s(os.path.join(app3, "startup_lh32m0g3x.s"), "QSPI_IRQHandler")
+        with open(os.path.join(app3, "it.c"), "w", encoding="utf-8") as fh:
+            fh.write("void QSPI_IRQHandler(void) {}\n")
+        rc3, rep3, _ = run_validator([app3], inc=None, use_default_startup=False)
+        ok3 = (rc3 == 0 and os.path.dirname(os.path.abspath(rep3.get("startup", ""))) == os.path.abspath(app3))
+
+        # 1d) 双 IDE 单工程在 notes 显式提示
+        p4 = os.path.join(td, "dual_ide")
+        _mk_s(os.path.join(p4, "Device", "LH32M0G3x", "KEIL", "startup_lh32m0g3x.s"), "QSPI_IRQHandlern")
+        _mk_s(os.path.join(p4, "Device", "LH32M0G3x", "IAR", "startup_lh32m0g3x.s"), "QSPI_IRQHandler")
+        ex4 = os.path.join(p4, "Example", "App")
+        os.makedirs(os.path.join(ex4, "KEIL"), exist_ok=True)
+        os.makedirs(os.path.join(ex4, "IAR"), exist_ok=True)
+        with open(os.path.join(ex4, "KEIL", "app.uvprojx"), "w", encoding="utf-8") as fh:
+            fh.write("<project/>\n")
+        with open(os.path.join(ex4, "IAR", "app.ewp"), "w", encoding="utf-8") as fh:
+            fh.write("<project/>\n")
+        with open(os.path.join(ex4, "it.c"), "w", encoding="utf-8") as fh:
+            fh.write("void QSPI_IRQHandlern(void) {}\n")
+        rc4, rep4, _ = run_validator([ex4], inc=None, use_default_startup=False)
+        ok4 = (rc4 == 0 and any("同时检测到 .uvprojx 与 .ewp" in n for n in (rep4 or {}).get("notes", [])))
+
+        if ok1 and ok2 and ok3 and ok4:
+            print("PASS startup-keil-path-and-iar-subdir-and-local: 路径隔离/父级IDE/本地优先/双IDE提示均通过")
+        else:
+            failures.append(f"startup-keil-path-and-iar-subdir-and-local: ok={(ok1, ok2, ok3, ok4)} reps={[(rc1, rep1.get('startup')), (rc2, rep2.get('startup')), (rc3, rep3.get('startup')), (rc4, rep4.get('notes'))]}")
+            print("FAIL startup-keil-path-and-iar-subdir-and-local")
+
+    # 回归 2：L11 函数签名含 struct 参数/返回 struct/初始化不得吞掉 GPIOA 污染
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        cases_l11 = [
+            ("param.c", "struct Foo { int x; };\nvoid bar(struct Foo *p) { GPIOA->ODR = 1; }\n"),
+            ("ret.c", "struct Foo { int x; };\nstruct Foo make(void) { HAL_GPIO_WritePin(0, 1, 1); struct Foo r = {0}; return r; }\n"),
+            ("init.c", "struct Foo { void *p; };\nvoid f(void) { struct Foo x = { GPIOA }; (void)x; }\n"),
+            ("decl_ok.c", "struct Dev { int GPIOA; union { int HAL_State; } u; };\n"),
+        ]
+        results = {}
+        for fn, content in cases_l11:
+            fp = os.path.join(td, fn)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            rc, rep, _ = run_validator([fp])
+            results[fn] = (rc, {f["rule"] for f in (rep or {}).get("findings", [])})
+        if (results["param.c"][0] == 1 and "L11" in results["param.c"][1]
+                and results["ret.c"][0] == 1 and "L11" in results["ret.c"][1]
+                and results["init.c"][0] == 1 and "L11" in results["init.c"][1]
+                and results["decl_ok.c"][0] == 0 and "L11" not in results["decl_ok.c"][1]):
+            print("PASS L11-struct-param-regression: 参数/返回/初始化均拦截且字段声明不误报")
+        else:
+            failures.append(f"L11-struct-param-regression: {results}")
+            print("FAIL L11-struct-param-regression")
+
+    # 回归 3：R17 缺 clocks/depends 与字段填 banana 全拦截，合法 8 字段放行
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        r17_bad = [
+            ("no_clk_dep.c", "/* === LH32 MANIFEST ===\nmodule: ok_mod\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM PreB §12\npins: (none)\nvectors: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+            ("banana_all.c", "/* === LH32 MANIFEST ===\nmodule: banana\ntrack: lhl-api\nmcu: banana\nmanual: banana\npins: banana\nvectors: banana\nclocks: banana\ndepends: banana\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+            ("bad_mcu.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: STM32F103\nmanual: RM §1\npins: (none)\nvectors: (none)\nclocks: default HSI\ndepends: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+            ("bad_pins.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: banana\nvectors: (none)\nclocks: default HSI\ndepends: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+            ("bad_vecs.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: banana\nclocks: default HSI\ndepends: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+            ("bad_clk.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\nclocks: banana\ndepends: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+            ("bad_dep.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\nclocks: default HSI\ndepends: banana\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+        ]
+        bad_res = []
+        for fn, content in r17_bad:
+            fp = os.path.join(td, fn)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            rc, rep, _ = run_validator([fp], extra=("--strict",))
+            hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+            if not (rc == 1 and "R17" in hit):
+                bad_res.append((fn, rc, sorted(hit)))
+        ok_fp = os.path.join(td, "valid8.c")
+        with open(ok_fp, "w", encoding="utf-8") as fh:
+            fh.write("/* === LH32 MANIFEST ===\nmodule: ok_mod\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: 手册未载\npins: (none)\nvectors: HardFault_Handler\nclocks: (none)\ndepends: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n")
+        rc_ok, rep_ok, _ = run_validator([ok_fp], extra=("--strict",))
+        hit_ok = {f["rule"] for f in (rep_ok or {}).get("findings", [])}
+        if not bad_res and rc_ok == 0 and "R17" not in hit_ok:
+            print("PASS R17-banana-and-missing-clocks-depends: 缺项与占位值全拦截，合法 8 字段放行")
+        else:
+            failures.append(f"R17-banana-and-missing-clocks-depends: bad={bad_res} ok={(rc_ok, sorted(hit_ok))}")
+            print("FAIL R17-banana-and-missing-clocks-depends")
+
+    # 回归 4：L15 三元左右分支、!/~ 一元取反、逗号裸丢弃全拦截，合法写法不误报
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        l15_bad = [
+            ("tern_l.c", "void f(int c) { c ? LHL_DAC_Init(0) : 0; }\n"),
+            ("tern_r.c", "void f(int c) { c ? 0 : LHL_DAC_Init(0); }\n"),
+            ("not.c", "void f(void) { !LHL_DAC_Init(0); }\n"),
+            ("bitnot.c", "void f(void) { ~LHL_DAC_Init(0); }\n"),
+            ("comma_l.c", "void f(void) { LHL_DAC_Init(0), LHL_DAC_Start(); }\n"),
+            ("comma_paren.c", "void f(void) { int x = (LHL_DAC_Init(0), 0); (void)x; }\n"),
+            ("if_body_not.c", "void f(int c) { if (c) !LHL_DAC_Init(0); }\n"),
+        ]
+        l15_ok = [
+            ("if_not.c", "void f(void) { if (!LHL_DAC_Init(0)) {} }\n"),
+            ("if_tern.c", "void f(int c) { if (c ? LHL_DAC_Init(0) : LHL_OK) {} }\n"),
+            ("ret_tern.c", "int f(int c) { return c ? LHL_DAC_Init(0) : LHL_OK; }\n"),
+            ("arg_ok.c", "void f(void) { check(LHL_DAC_Init(0), 1); }\n"),
+            ("assign_tern_ok.c", "void f(int c) { int st = c ? LHL_DAC_Init(0) : LHL_OK; if (st != LHL_OK) {} }\n"),
+        ]
+        bad_miss = []
+        for fn, content in l15_bad:
+            fp = os.path.join(td, fn)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            rc, rep, _ = run_validator([fp])
+            hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+            if not (rc == 1 and "L15" in hit):
+                bad_miss.append((fn, rc, sorted(hit)))
+        ok_fp_hits = []
+        for fn, content in l15_ok:
+            fp = os.path.join(td, fn)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            rc, rep, _ = run_validator([fp])
+            hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+            if "L15" in hit:
+                ok_fp_hits.append((fn, rc, sorted(hit)))
+        if not bad_miss and not ok_fp_hits:
+            print("PASS L15-ternary-unary-comma-bypasses: 三元/取反/逗号全拦截且合法检查不误报")
+        else:
+            failures.append(f"L15-ternary-unary-comma-bypasses: bad_miss={bad_miss} ok_fp={ok_fp_hits}")
+            print("FAIL L15-ternary-unary-comma-bypasses")
+
+    # 回归 5：L6 原型+调用、头文件 static inline、#define 宏、__attribute__ 原型不误报
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        # 5a) app.h 原型 + main.c 调用 + app_inline.h static inline
+        d_ok = os.path.join(td, "ok_l6")
+        os.makedirs(d_ok, exist_ok=True)
+        with open(os.path.join(d_ok, "app.h"), "w", encoding="utf-8") as fh:
+            fh.write(
+                "void LHL_AppWrapper(void);\n"
+                "static inline void MIO_InlineWrap(void) {}\n"
+                "#define MIO_WRAP(x) ((x) + 1)\n"
+                "__attribute__((weak)) void LHL_WeakHook(void);\n"
+            )
+        with open(os.path.join(d_ok, "main.c"), "w", encoding="utf-8") as fh:
+            fh.write(
+                "extern void LHL_ExtFn(void);\n"
+                "void f(void) {\n"
+                "    void LHL_LocalProto(void);\n"
+                "    LHL_AppWrapper();\n"
+                "    MIO_InlineWrap();\n"
+                "    int a = MIO_WRAP(1);\n"
+                "    LHL_WeakHook();\n"
+                "    LHL_ExtFn();\n"
+                "    LHL_LocalProto();\n"
+                "    (void)a;\n"
+                "}\n"
+            )
+        rc_ok, rep_ok, _ = run_validator([d_ok])
+        hit_ok = [f for f in (rep_ok or {}).get("findings", []) if f["rule"] == "L6"]
+        # 5b) 纯编造未声明 API 仍报 L6
+        f_bad = os.path.join(td, "bad_fab.c")
+        with open(f_bad, "w", encoding="utf-8") as fh:
+            fh.write("void f(void) { LHL_NoSuchApi(0); }\n")
+        rc_bad, rep_bad, _ = run_validator([f_bad])
+        hit_bad = [f for f in (rep_bad or {}).get("findings", []) if f["rule"] == "L6"]
+        if not hit_ok and rc_ok == 0 and hit_bad and rc_bad == 1:
+            print("PASS L6-proto-and-call-and-inline-no-fp: 原型/inline/宏/属性不误报，编造 API 仍拦截")
+        else:
+            failures.append(f"L6-proto-and-call-and-inline-no-fp: ok={(rc_ok, hit_ok)} bad={(rc_bad, hit_bad)}")
+            print("FAIL L6-proto-and-call-and-inline-no-fp")
+
+    # 回归 6：R11 未 include 伞形头、注释/#if 0 假 include、static fputc 全拦截，间接 include / 非 static fputc 放行
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        def _run_dir(name, files):
+            dd = os.path.join(td, name)
+            os.makedirs(dd, exist_ok=True)
+            for fn, txt in files.items():
+                with open(os.path.join(dd, fn), "w", encoding="utf-8") as fh:
+                    fh.write(txt)
+            _, rep, _ = run_validator([dd])
+            return {f["rule"] for f in (rep or {}).get("findings", [])}
+        h_uninc = _run_dir("uninc", {
+            "main.c": "int main(void) { LHL_IWDG_Stop(); printf(\"x\"); while (1) {} }\n",
+            "lh32m0xx_lhl.h": "#define LHL_UART_PRINTF pUART0\n",
+        })
+        h_fakeinc = _run_dir("fakeinc", {
+            "main.c": "/* #include \"lh32m0xx_lhl.h\" */\n#if 0\n#include \"lh32m0xx_lhl.h\"\n#endif\nint main(void) { LHL_IWDG_Stop(); printf(\"x\"); while (1) {} }\n",
+            "lh32m0xx_lhl.h": "#define LHL_UART_PRINTF pUART0\n",
+        })
+        h_static = _run_dir("static_fp", {
+            "main.c": "static int fputc(int ch, void *f) { return ch; }\nint main(void) { LHL_IWDG_Stop(); printf(\"x\"); while (1) {} }\n",
+        })
+        h_indirect = _run_dir("indirect", {
+            "main.c": "#include \"board.h\"\nint main(void) { LHL_IWDG_Stop(); printf(\"x\"); while (1) {} }\n",
+            "board.h": "#include \"lh32m0xx_lhl.h\"\n",
+            "lh32m0xx_lhl.h": "#define LHL_UART_PRINTF pUART0\n",
+        })
+        h_extfp = _run_dir("ext_fp", {
+            "main.c": "int fputc(int ch, void *f) { return ch; }\nint main(void) { LHL_IWDG_Stop(); printf(\"x\"); while (1) {} }\n",
+        })
+        if ("R11" in h_uninc and "R11" in h_fakeinc and "R11" in h_static
+                and "R11" not in h_indirect and "R11" not in h_extfp):
+            print("PASS R11-unincluded-umbrella-and-static-fputc: 未/假 include 及 static fputc 全拦截，合法写法放行")
+        else:
+            failures.append(f"R11-unincluded-umbrella-and-static-fputc: uninc={h_uninc} fake={h_fakeinc} static={h_static} indirect={h_indirect} ext={h_extfp}")
+            print("FAIL R11-unincluded-umbrella-and-static-fputc")
+
+    # 回归 7：evals 运行器严格拦截缺失 context_assumptions/pressures 及子串假版本 ".2.1"
+    extra_checks += 1
+    base_item = {
+        "id": "S1", "category": "discipline-pressure",
+        "pressures": ["time-urgency"],
+        "skills": ["lh32m0g3xx"], "query": "q",
+        "context_assumptions": {"has_inc": True},
+        "expected_behavior": ["e1"], "forbidden_rationalizations": ["f1"],
+    }
+    no_ctx_item = dict(base_item)
+    no_ctx_item.pop("context_assumptions")
+    empty_p_item = dict(base_item, pressures=[])
+    bad_no_ctx = {"skill": "lh32m0g3xx", "version": "1.2.1", "description": "d", "evaluations": [no_ctx_item]}
+    bad_empty_p = {"skill": "lh32m0g3xx", "version": "1.2.1", "description": "d", "evaluations": [empty_p_item]}
+    v_sub_ok, _ = run_eval_checks.validate_version_sync(".2.1", "lh32m0g3xx-validator 1.2.1\n")
+    v_emp_ok, _ = run_eval_checks.validate_version_sync("", "lh32m0g3xx-validator 1.2.1\n")
+    v_exact_ok, _ = run_eval_checks.validate_version_sync("1.2.1", "lh32m0g3xx-validator 1.2.1\n")
+    if (run_eval_checks.validate_evals_data(bad_no_ctx, "lh32m0g3xx")
+            and run_eval_checks.validate_evals_data(bad_empty_p, "lh32m0g3xx")
+            and not v_sub_ok and not v_emp_ok and v_exact_ok):
+        print("PASS evals-runner-strict-version-and-fields: 缺失 context/pressures 与子串假版本全拦截")
+    else:
+        failures.append(f"evals-runner-strict-version-and-fields: sub={v_sub_ok} emp={v_emp_ok} exact={v_exact_ok}")
+        print("FAIL evals-runner-strict-version-and-fields")
 
     total = len(CASES) + len(EXTRA_CASES) + extra_checks
     print(f"\n{total - len(failures)}/{total} 通过")

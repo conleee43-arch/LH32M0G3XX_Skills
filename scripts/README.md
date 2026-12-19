@@ -6,14 +6,14 @@
 
 ## 用法
 
-以下命令均为跨平台单行（Windows 若未将 `python` 加入 PATH，请改用 `py -3 -B`）：
+以下命令均为跨平台单行（macOS/Linux 若无 `python` 请改用 `python3 -B`，Windows 若未将 `python` 加入 PATH 请改用 `py -3 -B`）：
 
 ```bash
 # 1. 对工程目录（自动搜索 startup 与 Drivers/.../inc，递归扫 .c/.h，跳过厂商目录）
 python -B scripts/validate_lh32.py <工程目录>
 
 # 2. 对单文件（模板或对话输出片段保存的临时文件）
-python -B scripts/validate_lh32.py --startup <工程根>/Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s --inc <工程根>/Drivers/LHL/LH32M0G3x/inc templates/main_signal_chain.c <工程根>/Example/<例程名>/lh32m0xx_lhl.h
+python -B scripts/validate_lh32.py --startup <工程根>/Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s --inc <工程根>/Drivers/LHL/LH32M0G3x/inc templates/main_signal_chain.c <工程根>/Example/LH32M0G3x/<例程名>/lh32m0xx_lhl.h
 
 # 3. 纪律档：L5（寄存器直操未标注）升 VIOLATION，并启用 R17（.c 文件 MANIFEST 必填与一致性）
 python -B scripts/validate_lh32.py --strict <工程目录>
@@ -44,35 +44,35 @@ python -B scripts/tests/run_rule_tests.py
 | R8 | VIOLATION | 禁 `malloc`/`free` |
 | R9 | WARNING | `NVIC_SetPriority` 散落在非 `main`/系统初始化文件 |
 | R10 | WARNING | `LHL_*_Init` 前同函数内须见 `RCC_*PeriphClockCmd`（`lib/*.c` 内部自开时钟的 Init 及 `LHL_SysTick_Init` 自动豁免） |
-| R11 | WARNING | 使用 `printf` 须见 `fputc`/`__io_putchar`/`putchar` **函数体定义**，或在工程伞形头 **`lh32m0xx_lhl.h`** 中见 `#define LHL_UART_PRINTF`（原型、`putchar` 调用、写在 `.c` 或其他 `.h` 均不放行） |
+| R11 | WARNING | 使用 `printf` 须见**非 `static`** 的 `fputc`/`__io_putchar`/`putchar` 函数体定义，或当前 `.c` **直接/间接 `#include`** 了定义 `#define LHL_UART_PRINTF` 的 **`lh32m0xx_lhl.h`**（`static fputc`、原型、`putchar` 调用、未 include 的伞形头、写在 `.c` 或其他 `.h` 均不放行） |
 | R13 | VIOLATION | 注释/MANIFEST 中 `P<port>.<pin>` 越界（硬件单端口仅 `P0.0-7`/`P1.0-7`/`P2.0-4`）或 `GPIO_PIN_x`（`x>7`，驱动移位 UB，RM PreB §6.2） |
 | R14 | VIOLATION | MANIFEST `pins` 跨文件冲突（含 `AINx`/`FILTER`/`FB`/`LOOPN`/`DAC_OUT`） |
 | R15 | VIOLATION | MANIFEST `vectors` 跨文件重复 |
 | R16 | VIOLATION | 文件必须为 UTF-8 无 BOM 编码（硬约束 9） |
-| R17 | VIOLATION（仅 `--strict`） | 纪律档每个 `.c` 文件头须带完整 `LH32 MANIFEST`（位于首个函数前、不在 `#if 0` 内、无重复键、必填 6 字段、整值判 `(none)`、`track` 合法且与 `regdirect:` 双向一致） |
+| R17 | VIOLATION（仅 `--strict`） | 纪律档每个 `.c` 文件头须带完整 `LH32 MANIFEST`（位于首个函数前、不在 `#if 0` 内、无重复键、必填 **8 字段** `module/track/mcu/manual/pins/vectors/clocks/depends` 并校验内容语义防 `banana` 占位、整值判 `(none)`、`track` 合法且与 `regdirect:` 双向一致） |
 | R99 | VIOLATION | 输入文件或目录不存在/不可读，或未扫描到任何 `.c/.h` 源文件（拒空目录假绿） |
 | L1 | VIOLATION | `main()` 前 1/3 须见 `LHL_IWDG_Stop(` 或 `Start`（前 1/3）+ `Reload`（`main` 内） |
 | L2 | VIOLATION | 赋值语境 `= DAC_CURRENT_MODE`（含强转）所在函数体（或其直接调用链）及顶层结构体初始化块须见 `.Filter = ENABLE`（含强转）或 `DAC_CTRL_DAC_FILTER_EN_Pos`（比较语境 `==`/`!=` 与纯常量不误报） |
 | L3 | WARNING | `DAC_VOLTAGE_MODE` 申报：`FB`(QFN40 pin23) 短接 DAC(QFN40 pin17)、`AIN9` 不可作 ADC 输入 |
 | L4 | WARNING | 同工程 `LHL_ADC_StartExcitationCurrent` 与 `DAC_CURRENT_MODE` 共现，申报回流分离 |
 | L5 | WARNING（`--strict` 升 VIOLATION） | `pXXX->REG` 赋值形态所在函数内（或函数前 3 行内）须见 `REG-DIRECT:` 注释且含 `§` |
-| L6 | VIOLATION | `LHL_/MACL_/MIO_` 调用名须在工程 `inc/*.h` 声明名单内（排除全工程外部链接函数、本文件 `static` 函数及含局部 `extern` 的原型声明；跨文件调用他处 `static` 仍拦截） |
+| L6 | VIOLATION | `LHL_/MACL_/MIO_` 调用名须在工程 `inc/*.h` 声明名单内（排除全工程外部链接函数、本文件定义、头文件 `static inline`、有效原型声明及用户 `#define` 宏；跨文件调用他处 `.c` `static` 及 `L10` UNIMPL 符号仍拦截） |
 | L7 | WARNING | 电压模式语境（`DAC_VOLTAGE_MODE` 或 `LHL_DAC_SetRange(`）下 `DAC_VOLTAGE_RANGE_5V` 申报 `AVDD > 5.02V` |
 | L8 | VIOLATION | `QSPI_IRQHandler`/`QSPI_IRQHandlern` 拼写须与所用 startup 一致 |
 | L9 | WARNING | 应用文件定义 `SysTick_Handler` 且未见 `LHL_IncTick(`，提示与 LHL tick 冲突风险 |
 | L10 | VIOLATION | 调用了工程 `inc/*.h` 已声明但同级 `lib/*.c`（含内联）未实现的 SDK 符号（见 P-11） |
-| L11 | VIOLATION | 检测到 STM32 风格符号污染（`HAL_*`、`GPIOA`–`GPIOG`、`RCC_APB1/2Periph_GPIOA-G`），排除成员访问 `.`/`->` 及 `struct`/`union` 字段声明 |
+| L11 | VIOLATION | 检测到 STM32 风格符号污染（`HAL_*`、`GPIOA`–`GPIOG`、`RCC_APB1/2Periph_GPIOA-G`），仅排除成员访问 `.`/`->` 及严格 `struct`/`union` 定义体内的字段声明（含 `struct` 参数的函数体照常拦截） |
 | L12 | WARNING | 调用 `LHL_ADC_GetPending(..., ADC_IT_RDY)` 存在 SDK 缺陷（恒返回 `SET`，见 P-12） |
 | L13 | VIOLATION | 全工程（同文件或跨文件）同时存在 `DAC_VOLTAGE_MODE` 与 `AIN9`（代码枚举或 MANIFEST `pins:`，P-03 硬件互斥） |
-| L14 | VIOLATION / WARNING | 括号感知切参；`EXC_CURRENT_AIN*` 不在白名单（VIOLATION）；`EXC_CURRENT_AIN10` 与 DAC `FILTER/HART` 共现（VIOLATION）；`LH32M0G314` 使用 `EXC_CURRENT_AIN11`（VIOLATION；未标明型号时 WARNING，提示 QFN40 无 `AIN11`、QFN48/QFN32 按 Datasheet 核对） |
-| L15 | VIOLATION | 动态合并工程 `inc/*.h` 全部返回 `LHL_StatusTypeDef` 的入口 API（豁免常规看门狗首行 `LHL_IWDG_Stop`/`LHL_IWDG_Start`）：拦截裸调、`(void)`/`(void)(...)`、`case`/`do`/顶层逗号裸调、局部赋值未读及赋值后 `(void)st;` |
+| L14 | VIOLATION / WARNING | 括号感知切参；`EXC_CURRENT_AIN*` 不在白名单（VIOLATION）；`EXC_CURRENT_AIN10` 与 DAC `FILTER/HART` 共现（VIOLATION）；`LH32M0G314` 使用 `EXC_CURRENT_AIN11`（VIOLATION；未标明型号时 WARNING，明确 QFN40 确认无 `AIN11`、QFN32 亦不可假设有、QFN48 未随仓核实 Datasheet） |
+| L15 | VIOLATION | 动态合并工程 `inc/*.h` 全部返回 `LHL_StatusTypeDef` 的入口 API（豁免常规看门狗首行 `LHL_IWDG_Stop`/`LHL_IWDG_Start`）：语句级拦截裸调、`(void)`/`(void)(...)`、三元左右分支裸丢弃、`!`/`~` 一元取反裸丢弃、`case`/`do`/顶层及括号逗号裸丢弃、局部赋值未读及赋值后 `(void)st;` |
 
 ## 诚实边界（纯正则静态检查器的天然限制）
 
 - **查纪律不查逻辑**：本脚本基于正则、括号配对与标识符集进行静态检查，不做完整 C 预处理、AST 解析、指针别名或跨过程数据流分析，不替代 Keil 编译与上板实测。
 - **`L15` 数据流边界**：不追踪将返回值写入结构体成员/全局/出参指针（如 `ctx.st = LHL_DAC_Init(...)`）或作为实参传给上层辅助函数（如 `check(LHL_DAC_Init(...))`）后是否被真正检查，此类合法 C 写法不强行误报，需人工复核。
 - **`L2` 别名边界**：跨函数调用 helper 启用 `Filter = ENABLE` 时，无法证明 helper 与调用方操作的是同一 `DAC_InitTypeDef` 实例指针；仅作调用链级静态提示。
-- **`IAR` 多工程根树边界**：已杜绝越级扫描父目录或兄弟工程；但若主动把含多个子工程的根树（或其下某个无关子目录带 `.ewp` 的混合目录）作为扫描根传入，请显式指定 `--startup` 指向目标工程的启动文件。
+- **`startup` 与工具链识别边界**：已改为仅按启动文件的**直接父目录名**精确区分 `KEIL`/`IAR`（不受上层路径含 `keil`/`iar` 污染），输入目录本地启动文件优先于祖先回溯，并在单文件/源码子目录内无工程文件时仅向上一级检查标准 `IAR`/`EWARM`/`KEIL`/`MDK`/`MDK-ARM` 专有子目录（绝不误扫兄弟工程或父目录散落 `.ewp`）。以下三种情形请显式传入 `--startup` 指向目标启动文件：① **单工程双 IDE**（同含 `.uvprojx` 与 `.ewp`，默认优先 KEIL 并在 `notes` 显式提示）；② **非标准 IDE 目录层级**（工程文件既不在扫描子树也不在紧邻父目录的标准 IDE 子目录中）；③ **多工程根树/混合目录**。
 - **`L5` 与 `R7` 盲区**：`L5` 只拦截 `pXXX->REG = ...` 赋值形态（只读寄存器轮询与强转指针直操不触发，需人工复核标注）；`R7` 循环体若出现任意 `timeout`/`count`/`max`/`limit`/`GetTick` 即放行，超时分支是否真正安全（不返 `0.0f` 假值）仍需人工审查；无界排空循环仍会被预警（建议加次数上限防 RX 噪声/溢流卡死）。
 - **条件编译**：仅抹除字面量 `#if 0` 分支，未知 `#ifdef` 两分支均保留，可能对互斥分支内的重复 ISR 误报 `R2`。
 - **模板对比提醒**：`templates/main_minimal.c` 与 `templates/main_signal_chain.c` 为二选一骨架，将整个 `templates/` 目录合扫会因同时占用 `P0.0`/`P0.1`/`P0.2` 而触发 `R14`；请分别单扫验证。单文件扫模板（不带工程伞形头 `lh32m0xx_lhl.h`）时，因模板不再在 `.c` 内伪定义 `LHL_UART_PRINTF`，会如实报告 1 条 `R11` WARNING（`0 VIOLATION`）；带工程 `lh32m0xx_lhl.h` 合扫后清零。
