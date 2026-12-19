@@ -17,7 +17,7 @@ import re
 import sys
 
 # ---------------------------------------------------------------- 版本与常量配置
-VERSION = "1.2.4"
+VERSION = "1.2.5"
 VALID_TRACKS = {"lhl-api", "lhl-api+reg", "reg-direct"}
 REQUIRED_MANIFEST_FIELDS = ("module", "track", "mcu", "manual", "pins", "vectors", "clocks", "depends")
 MANIFEST_NONE_VALUES = {"(none)", "none", "-"}
@@ -26,6 +26,10 @@ L15_EXEMPT_APIS = {"LHL_IWDG_Stop", "LHL_IWDG_Start"}
 IAR_VECTOR_FALLBACK_MIN = 10
 # 向上回溯查找 Device/、Drivers/ 目录的最大祖先层级
 ANCESTOR_SEARCH_MAX_DEPTH = 8
+# 标准 IDE 专有目录名（用于发现路径、祖先回溯与排序偏好统一归一化）
+IDE_IAR_DIRS = {"IAR", "EWARM"}
+IDE_KEIL_DIRS = {"KEIL", "MDK", "MDK-ARM"}
+IDE_ALL_DIRS = IDE_IAR_DIRS | IDE_KEIL_DIRS
 # main() 入口处理 IWDG 的前段代码窗口比例（前 1/3）
 MAIN_IWDG_HEAD_DIVISOR = 3
 # 函数定义前允许回溯匹配 REG-DIRECT: 注释的最大行数
@@ -116,6 +120,9 @@ PRINTF_FAMILY = ["printf", "sprintf", "snprintf", "vsprintf", "vsnprintf",
 CLOCK_CMD_RE = re.compile(
     r"\bRCC_(?:AHB|APB1|APB2)PeriphClockCmd\s*\(")
 INIT_CALL_RE = re.compile(r"\b(LHL_[A-Za-z0-9_]*Init)\s*\(")
+API_PREFIX_RE = re.compile(r"^(?:LHL|MACL|MIO)_")
+SDK_PREFIX_RE = re.compile(r"^(?:LHL|RCC|RTC|PWR|MACL|MIO)_")
+IDENT_CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 API_CALL_RE = re.compile(r"\b((?:LHL|MACL|MIO)_[A-Za-z0-9_]+)\s*\(")
 SDK_CALL_RE = re.compile(r"\b((?:LHL|RCC|RTC|PWR|MACL|MIO)_[A-Za-z0-9_]+)\s*\(")
 REG_DIRECT_ASSIGN_RE = re.compile(
@@ -321,8 +328,70 @@ def is_define_macro_name(code, pos):
     return bool(re.match(r"^[ \t]*#\s*define[ \t]+$", code[line_start:pos]))
 
 
+def extract_obj_macro_aliases(code):
+    """提取对象式宏别名（#define A B 或 #define A (B)，支持反斜杠续行），排除函数式宏。"""
+    folded = re.sub(r"\\\r?\n", " ", code)
+    aliases = {}
+    pat = re.compile(
+        r"(?m)^[ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+"
+        r"(\(*[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*\)*)[ \t]*\r?$"
+    )
+    for m in pat.finditer(folded):
+        macro_name = m.group(1)
+        rhs = m.group(2).strip()
+        while rhs.startswith("(") and rhs.endswith(")") and match_delim(rhs, 0, "(", ")") == len(rhs) - 1:
+            rhs = rhs[1:-1].strip()
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", rhs) and rhs not in KEYWORDS and rhs != macro_name:
+            aliases[macro_name] = rhs
+    return aliases
+
+
+def resolve_macro_alias(name, aliases):
+    """沿对象式宏别名表追踪展开终点（最多 16 跳，防循环定义）。"""
+    cur = name
+    seen = set()
+    for _ in range(16):
+        if cur in seen:
+            break
+        seen.add(cur)
+        nxt = aliases.get(cur)
+        if not nxt:
+            break
+        cur = nxt
+    return cur
+
+
+def _strip_void_paren_inner(text, lo, hi, out):
+    """递归剥除 (void)(...) 内无函数/宏调用且无写入的纯假消费子段。"""
+    while lo < hi and text[lo] in " \t\r\n":
+        lo += 1
+    while hi > lo and text[hi - 1] in " \t\r\n":
+        hi -= 1
+    while lo < hi and text[lo] == "(" and match_delim(text, lo, "(", ")") == hi - 1:
+        lo += 1
+        hi -= 1
+        while lo < hi and text[lo] in " \t\r\n":
+            lo += 1
+        while hi > lo and text[hi - 1] in " \t\r\n":
+            hi -= 1
+    if lo >= hi:
+        return
+    seg = text[lo:hi]
+    spans = split_top_level_comma_spans(seg)
+    if len(spans) > 1:
+        for s0, s1 in spans:
+            _strip_void_paren_inner(text, lo + s0, lo + s1, out)
+        return
+    has_call = any(mc.group(1) not in KEYWORDS for mc in IDENT_CALL_RE.finditer(seg))
+    has_write = bool(re.search(r"(?<![=!<>])=(?!=)|\+\+|--", seg))
+    if not has_call and not has_write:
+        for k in range(lo, hi):
+            if out[k] != "\n":
+                out[k] = " "
+
+
 def strip_void_casts(text):
-    """括号感知剥除 (void)(...) 与 (void)ident（含逗号表达式 (void)(1, st)）。"""
+    """括号感知剥除 (void)(...) 中的纯假消费子段与 (void)ident（保留含调用/写入的真实消费）。"""
     out = list(text)
     for m in re.finditer(r"\(\s*void\s*\)", text):
         j = m.end()
@@ -331,9 +400,10 @@ def strip_void_casts(text):
         if j < len(text) and text[j] == "(":
             close = match_delim(text, j, "(", ")")
             if close > j:
-                for k in range(m.start(), close + 1):
+                for k in range(m.start(), m.end()):
                     if out[k] != "\n":
                         out[k] = " "
+                _strip_void_paren_inner(text, j + 1, close, out)
         else:
             mi = re.match(r"[A-Za-z_][A-Za-z0-9_]*", text[j:])
             if mi:
@@ -728,13 +798,13 @@ def _check_parent_ide_subdirs(parent_dir):
         if not os.path.isdir(sub):
             continue
         up = name.upper()
-        if up in ("IAR", "EWARM"):
+        if up in IDE_IAR_DIRS:
             try:
                 if any(fn.lower().endswith(".ewp") for fn in os.listdir(sub)):
                     has_ewp = True
             except OSError:
                 pass
-        elif up in ("KEIL", "MDK", "MDK-ARM"):
+        elif up in IDE_KEIL_DIRS:
             try:
                 if any(fn.lower().endswith((".uvprojx", ".uvproj")) for fn in os.listdir(sub)):
                     has_uvprojx = True
@@ -749,7 +819,7 @@ def has_none_mix(val):
     if not s or s.lower() in MANIFEST_NONE_VALUES:
         return False
     return bool(re.search(
-        r"(?:\(\s*none\s*\)|(?:^|[\s,;，；])(?:none|-)(?=$|[\s,;，；]))", s, re.I))
+        r"(?:\(\s*none\s*\)|(?:^|[\s,;，；/|、])(?:none|-)(?=$|[\s,;，；/|、]))", s, re.I))
 
 
 def resolve_include_path(src_path, spec, header_by_key, headers_by_basename, search_roots):
@@ -850,8 +920,26 @@ def detect_iar_preference(inputs):
     return has_ewp and not has_uvprojx
 
 
+def _find_ide_startups_in_base(base_dir):
+    """非递归检查 base_dir 下直接标准 IDE 子目录中的 startup_lh32m0g3x.s。"""
+    found = []
+    if not base_dir or not os.path.isdir(base_dir):
+        return found
+    try:
+        entries = os.listdir(base_dir)
+    except OSError:
+        return found
+    for name in entries:
+        if name.upper() not in IDE_ALL_DIRS:
+            continue
+        cand = os.path.join(base_dir, name, "startup_lh32m0g3x.s")
+        if os.path.isfile(cand):
+            found.append(cand)
+    return found
+
+
 def find_startup(inputs, toolchain_info=None):
-    """在输入路径内（tier 0）/祖先目录（tier 1）找 startup_lh32m0g3x.s，仅按直接父目录名区分 KEIL/IAR。"""
+    """在输入路径内（tier 0）/祖先目录（tier 1）找 startup_lh32m0g3x.s，发现与排序统一归一化标准 IDE 目录。"""
     if toolchain_info is None:
         has_ewp, has_uvprojx = detect_toolchain_files(inputs)
     else:
@@ -874,14 +962,29 @@ def find_startup(inputs, toolchain_info=None):
                         best[rp] = key
         cur = os.path.abspath(base)
         for step in range(ANCESTOR_SEARCH_MAX_DEPTH):
-            for sub in ("Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s",
-                        "Device/LH32M0G3x/IAR/startup_lh32m0g3x.s"):
-                cand = os.path.join(cur, sub)
-                if os.path.isfile(cand):
-                    rp = os.path.realpath(cand)
-                    key = (1, step, cand)
-                    if rp not in best or key[:2] < best[rp][:2]:
-                        best[rp] = key
+            cands = _find_ide_startups_in_base(cur)
+            try:
+                cur_entries = os.listdir(cur)
+            except OSError:
+                cur_entries = []
+            for dname in cur_entries:
+                if dname.lower() != "device":
+                    continue
+                dev_root = os.path.join(cur, dname)
+                if not os.path.isdir(dev_root):
+                    continue
+                try:
+                    dev_entries = os.listdir(dev_root)
+                except OSError:
+                    continue
+                for sname in dev_entries:
+                    if sname.lower() == "lh32m0g3x":
+                        cands.extend(_find_ide_startups_in_base(os.path.join(dev_root, sname)))
+            for cand in cands:
+                rp = os.path.realpath(cand)
+                key = (1, step, cand)
+                if rp not in best or key[:2] < best[rp][:2]:
+                    best[rp] = key
             parent = os.path.dirname(cur)
             if parent == cur:
                 break
@@ -891,9 +994,9 @@ def find_startup(inputs, toolchain_info=None):
     def sort_key(item):
         tier, depth, cand = item
         parent_dir = os.path.basename(os.path.dirname(cand)).upper()
-        if parent_dir in ("IAR", "EWARM"):
+        if parent_dir in IDE_IAR_DIRS:
             cand_tc = "IAR"
-        elif parent_dir in ("KEIL", "MDK", "MDK-ARM"):
+        elif parent_dir in IDE_KEIL_DIRS:
             cand_tc = "KEIL"
         else:
             cand_tc = ""
@@ -1447,13 +1550,16 @@ def check_file(sf, ctx, findings):
     }
     sf_declared = ctx["file_declared"].get(sf.path, set())
     included_hdr_syms = set()
+    visible_aliases = {}
     for hkey in reachable_headers(
             sf, ctx["header_inc_map"], ctx["header_by_key"],
             ctx["headers_by_basename"], ctx["search_roots"]):
         included_hdr_syms.update(ctx["header_symbols_by_path"].get(hkey, ()))
+        visible_aliases.update(ctx["header_obj_aliases_by_path"].get(hkey, {}))
+    visible_aliases.update(ctx["file_obj_aliases"].get(sf.path, {}))
     extra_declared = (included_hdr_syms | sf_declared) - ctx["unimpl_apis"] - other_c_static
 
-    # L6：API 编造拦截（仅放行白名单、外部定义、本文件定义/原型/宏、以及按路径真实 #include 的头文件符号；检查宏替换体）
+    # L6：API 编造拦截（仅放行白名单、外部定义、本文件定义/原型/宏、以及按路径真实 #include 的头文件符号；检查宏替换体及对象式宏别名）
     if ctx["allowlist"] is not None:
         l6_allowed = (
             ctx["allowlist"]
@@ -1461,36 +1567,55 @@ def check_file(sf, ctx, findings):
             | ctx["file_macros"].get(sf.path, set())
             | extra_declared
         )
-        for m in API_CALL_RE.finditer(code):
+        for m in IDENT_CALL_RE.finditer(code):
             name = m.group(1)
+            is_alias = name in visible_aliases
+            if not is_alias and not API_PREFIX_RE.match(name):
+                continue
+            if is_alias and not API_PREFIX_RE.match(name) and is_member_access(code, m.start()):
+                continue
             if is_define_macro_name(code, m.start()):
                 continue
-            if name in l6_allowed:
+            resolved = resolve_macro_alias(name, visible_aliases) if is_alias else name
+            if not API_PREFIX_RE.match(resolved):
+                continue
+            if resolved in l6_allowed and not (is_alias and resolved in visible_aliases):
                 continue
             paren = code.index("(", m.start())
             close = match_delim(code, paren, "(", ")")
             if close >= 0 and is_func_declaration(code, m.start(), close, sf.funcs):
                 continue
-            findings.append(Finding(
-                "L6", path, sf.line(m.start()),
-                f"{name} 不在工程 inc/*.h 声明名单内，按无 API 处理"
-                "（走寄存器直操并标注，或核对函数名）"))
+            if resolved != name:
+                msg = (f"{name}（宏展开为 {resolved}）不在工程 inc/*.h 声明名单内，"
+                       "按无 API 处理（走寄存器直操并标注，或核对函数名）")
+            else:
+                msg = (f"{name} 不在工程 inc/*.h 声明名单内，按无 API 处理"
+                       "（走寄存器直操并标注，或核对函数名）")
+            findings.append(Finding("L6", path, sf.line(m.start()), msg))
 
-    # L10：声明未实现符号拦截（排除外部链接实现、本文件 static 实现及原型声明；检查宏替换体）
+    # L10：声明未实现符号拦截（排除外部链接实现、本文件 static 实现及原型声明；检查宏替换体及对象式宏别名）
     if ctx["unimpl_apis"]:
-        for m in SDK_CALL_RE.finditer(code):
+        for m in IDENT_CALL_RE.finditer(code):
             name = m.group(1)
+            is_alias = name in visible_aliases
+            if not is_alias and not SDK_PREFIX_RE.match(name):
+                continue
+            if is_alias and not SDK_PREFIX_RE.match(name) and is_member_access(code, m.start()):
+                continue
             if is_define_macro_name(code, m.start()):
                 continue
-            if name not in ctx["unimpl_apis"] or name in allowed_defined:
+            resolved = resolve_macro_alias(name, visible_aliases) if is_alias else name
+            if resolved not in ctx["unimpl_apis"] or resolved in allowed_defined:
                 continue
             paren = code.index("(", m.start())
             close = match_delim(code, paren, "(", ")")
             if close >= 0 and is_func_declaration(code, m.start(), close, sf.funcs):
                 continue
-            findings.append(Finding(
-                "L10", path, sf.line(m.start()),
-                f"{name} 仅在头文件声明而 lib/*.c 未实现，链接必报错（见 P-11）"))
+            if resolved != name:
+                msg = f"{name}（宏展开为 {resolved}）仅在头文件声明而 lib/*.c 未实现，链接必报错（见 P-11）"
+            else:
+                msg = f"{name} 仅在头文件声明而 lib/*.c 未实现，链接必报错（见 P-11）"
+            findings.append(Finding("L10", path, sf.line(m.start()), msg))
 
     # L11：STM32 符号污染（排除结构体成员访问 . / -> 及 struct/union 字段声明）
     struct_ranges = collect_struct_ranges(code)
@@ -1734,7 +1859,7 @@ def check_project(sources, ctx, findings):
     printf_sites = []
     has_ext_redirect = False
     has_static_fputc = False
-    umbrella_keys = set()
+    cfg_entry_keys = set()
     other_file_macro = False
     for sf in sources:
         m = re.search(r"\bprintf\s*\(", sf.code)
@@ -1748,17 +1873,17 @@ def check_project(sources, ctx, findings):
                     has_ext_redirect = True
         if re.search(r"(?m)^\s*#\s*define\s+LHL_UART_PRINTF\b", sf.code):
             if os.path.basename(sf.path).lower() == "lh32m0xx_lhl.h":
-                umbrella_keys.add(os.path.normcase(os.path.realpath(sf.path)))
+                cfg_entry_keys.add(os.path.normcase(os.path.realpath(sf.path)))
             else:
                 other_file_macro = True
 
     if printf_sites and not has_ext_redirect:
-        if umbrella_keys:
+        if cfg_entry_keys:
             for sf_p, pline in printf_sites:
                 reached = reachable_headers(
                     sf_p, ctx["header_inc_map"], ctx["header_by_key"],
                     ctx["headers_by_basename"], ctx["search_roots"])
-                if not (reached & umbrella_keys):
+                if not (reached & cfg_entry_keys):
                     findings.append(Finding(
                         "R11", sf_p.path, pline,
                         "检测到 lh32m0xx_lhl.h 定义了 LHL_UART_PRINTF，但当前文件未按有效路径直接或间接 "
@@ -1990,9 +2115,13 @@ def main(argv=None):
             headers_by_basename.setdefault(bn, []).append(rk)
     header_inc_map = {}
     header_symbols_by_path = {}
+    header_obj_aliases_by_path = {}
+    file_obj_aliases = {}
     filter_en_funcs = {}
     for sf in sources:
         is_hdr = sf.path.lower().endswith(".h")
+        obj_aliases = extract_obj_macro_aliases(sf.code)
+        file_obj_aliases[sf.path] = obj_aliases
         if is_hdr:
             rk = os.path.normcase(os.path.realpath(sf.path))
             resolved_deps = set()
@@ -2002,6 +2131,7 @@ def main(argv=None):
                     resolved_deps.add(dep)
             header_inc_map.setdefault(rk, set()).update(resolved_deps)
             hdr_syms = header_symbols_by_path.setdefault(rk, set())
+            header_obj_aliases_by_path[rk] = obj_aliases
         else:
             hdr_syms = None
         f_decls = set()
@@ -2042,6 +2172,8 @@ def main(argv=None):
            "headers_by_basename": headers_by_basename,
            "header_inc_map": header_inc_map,
            "header_symbols_by_path": header_symbols_by_path,
+           "header_obj_aliases_by_path": header_obj_aliases_by_path,
+           "file_obj_aliases": file_obj_aliases,
            "file_declared": file_declared,
            "file_macros": file_macros,
            "filter_en_funcs": filter_en_funcs,

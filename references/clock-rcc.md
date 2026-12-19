@@ -37,6 +37,7 @@ Clock_InitStructure.APB2CLKDivider = RCC_HCLK_DIV1;
 - 依赖 PCLK 的驱动（如 TM1622B）必须在 `SystemClock_Config()` **之后**初始化。
 - 切换时钟档位后，须同步重算基于 `SystemCoreClock` 的波特率/定时/采样率。
 - 上电默认时钟以目标工程 `Device/LH32M0G3x/system_lh32m0g3x.c` 为准，勿拿 Keil IDE 的 CPU CLOCK 显示值当默认主频依据。
+- **注意 `SYS_VALUE` / `HSE_VALUE` 副本差异**：`lh32m0xx_lhl.h` 驱动层参考副本（三层 `Drivers/LHL/LH32M0G3x/lh32m0xx_lhl.h` / 本仓库扁平快照 `Drivers/lh32m0xx_lhl.h`）硬定义 `SYS_VALUE = 16 MHz`、`HSE_VALUE = 32 MHz`，而外设汇总伞形头 `lh32m0g3x_lhl_config.h` 的 `#ifndef` 兜底默认为 `SYS_VALUE = ((HSI_VALUE/2)/8) = 2 MHz`、`HSE_VALUE = 8 MHz`——两者 **`SYS_VALUE` 相差 8 倍**、`HSE_VALUE` 相差 4 倍。请核对例程目录 `Example/LH32M0G3x/<例程名>/lh32m0xx_lhl.h` 与 `system_lh32m0g3x.c` 口径一致，防漏定义或错拷副本导致时钟计算偏差。
 
 ## 外设时钟使能
 
