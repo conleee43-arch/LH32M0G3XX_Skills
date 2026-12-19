@@ -1,6 +1,6 @@
 # LH32M0G3XX Validator 使用指南与规则集
 
-`validate_lh32.py`（当前版本 `1.2.1`）是纯标准库 Python 3 跨平台静态纪律检查器（UTF-8 无 BOM，且启动时自动将 stdout/stderr `reconfigure` 为 UTF-8 防非 UTF-8 管道崩溃），负责实现本 skill 的硬约束静态门禁，覆盖 **31 条规则**（R1–R3, R5–R11, R13–R17, R99, L1–L15）。
+`validate_lh32.py`（当前版本 `1.2.2`）是纯标准库 Python 3 跨平台静态纪律检查器（UTF-8 无 BOM，且启动时自动将 stdout/stderr `reconfigure` 为 UTF-8 防非 UTF-8 管道崩溃），负责实现本 skill 的硬约束静态门禁，覆盖 **31 条规则**（R1–R3, R5–R11, R13–R17, R99, L1–L15）。
 
 向量表运行时解析目标工程的 `startup_lh32m0g3x.s`（若同目录含 `.ewp` 且无 `.uvprojx`，自动优先 IAR 启动文件）；`L6` 白名单运行时解析目标工程 `inc/*.h`；`R10` 自开时钟豁免名单与 `L10` 声明未实现（UNIMPL）拦截名单运行时解析 `inc` 同级 `lib/*.c`。
 
@@ -64,8 +64,8 @@ python -B scripts/tests/run_rule_tests.py
 | L11 | VIOLATION | 检测到 STM32 风格符号污染（`HAL_*`、`GPIOA`–`GPIOG`、`RCC_APB1/2Periph_GPIOA-G`），仅排除成员访问 `.`/`->` 及严格 `struct`/`union` 定义体内的字段声明（含 `struct` 参数的函数体照常拦截） |
 | L12 | WARNING | 调用 `LHL_ADC_GetPending(..., ADC_IT_RDY)` 存在 SDK 缺陷（恒返回 `SET`，见 P-12） |
 | L13 | VIOLATION | 全工程（同文件或跨文件）同时存在 `DAC_VOLTAGE_MODE` 与 `AIN9`（代码枚举或 MANIFEST `pins:`，P-03 硬件互斥） |
-| L14 | VIOLATION / WARNING | 括号感知切参；`EXC_CURRENT_AIN*` 不在白名单（VIOLATION）；`EXC_CURRENT_AIN10` 与 DAC `FILTER/HART` 共现（VIOLATION）；`LH32M0G314` 使用 `EXC_CURRENT_AIN11`（VIOLATION；未标明型号时 WARNING，明确 QFN40 确认无 `AIN11`、QFN32 亦不可假设有、QFN48 未随仓核实 Datasheet） |
-| L15 | VIOLATION | 动态合并工程 `inc/*.h` 全部返回 `LHL_StatusTypeDef` 的入口 API（豁免常规看门狗首行 `LHL_IWDG_Stop`/`LHL_IWDG_Start`）：语句级拦截裸调、`(void)`/`(void)(...)`、三元左右分支裸丢弃、`!`/`~` 一元取反裸丢弃、`case`/`do`/顶层及括号逗号裸丢弃、局部赋值未读及赋值后 `(void)st;` |
+| L14 | VIOLATION / WARNING | 括号感知切参；`EXC_CURRENT_AIN*` 不在白名单（VIOLATION）；`EXC_CURRENT_AIN10` 与 DAC `FILTER/HART` 共现（VIOLATION）；`LH32M0G314` 使用 `EXC_CURRENT_AIN11`（VIOLATION；未标明型号时 WARNING，按 Datasheet Pre.D 明确仅 QFN40 无 `AIN11`，QFN32 pin22 与 QFN48 pin28 均引出） |
+| L15 | VIOLATION | 动态合并工程 `inc/*.h` 全部返回 `LHL_StatusTypeDef` 的入口 API（豁免常规看门狗首行 `LHL_IWDG_Stop`/`LHL_IWDG_Start`）：语句级拦截裸调、`(void)`/`(void)(...)`、三元左右分支裸丢弃、`!`/`~` 一元取反裸丢弃、`case`/`do`/顶层及括号逗号裸丢弃、含括号包裹的复合表达式 `(x ? call : 0)`/`(g(1), call)`/`(st = call)`/`(!call)`、局部赋值未读及赋值后 `(void)st;` |
 
 ## 诚实边界（纯正则静态检查器的天然限制）
 

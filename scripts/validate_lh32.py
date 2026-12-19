@@ -17,7 +17,7 @@ import re
 import sys
 
 # ---------------------------------------------------------------- 版本与常量配置
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 VALID_TRACKS = {"lhl-api", "lhl-api+reg", "reg-direct"}
 REQUIRED_MANIFEST_FIELDS = ("module", "track", "mcu", "manual", "pins", "vectors", "clocks", "depends")
 MANIFEST_NONE_VALUES = {"(none)", "none", "-"}
@@ -424,6 +424,35 @@ def split_top_level_comma_spans(expr):
             seg_start = i + 1
     spans.append((seg_start, len(expr)))
     return spans
+
+
+def has_top_level_assign(expr, limit):
+    """在括号深度 0 处扫描 expr[:limit] 是否存在单等号赋值运算符 '='。"""
+    depth = 0
+    n = min(limit, len(expr))
+    for i in range(n):
+        ch = expr[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == "=" and depth == 0:
+            prev_ch = expr[i - 1] if i > 0 else ""
+            next_ch = expr[i + 1] if i + 1 < len(expr) else ""
+            if prev_ch not in "=!<>+-*/%&|^" and next_ch != "=":
+                return True
+    return False
+
+
+def strip_wrapping_parens(expr, rel_start, rel_end):
+    """若 expr 整体被一对匹配圆括号包裹，则剥除该对括号并同步平移 [rel_start, rel_end]。"""
+    lpad = len(expr) - len(expr.lstrip())
+    s = expr.strip()
+    if len(s) >= 2 and s[0] == "(" and match_delim(s, 0, "(", ")") == len(s) - 1:
+        inner = s[1:-1]
+        shift = lpad + 1
+        return inner, rel_start - shift, rel_end - shift, True
+    return expr, rel_start, rel_end, False
 
 
 # ---------------------------------------------------------------- 函数提取
@@ -1369,9 +1398,9 @@ def check_file(sf, ctx, findings):
                     else:
                         findings.append(Finding(
                             "L14", path, sf.line(m.start()),
-                            "IEXC 使用 EXC_CURRENT_AIN11：QFN40（LH32M0G314）确认无 AIN11 引出，"
-                            "QFN32 亦不可假设有 AIN11；QFN48 未随仓核实 Datasheet，"
-                            "启用前须对照对应型号正式 Datasheet 引脚表逐脚实核",
+                            "IEXC 使用 EXC_CURRENT_AIN11：按 Datasheet Pre.D，"
+                            "QFN32(pin22) 与 QFN48(pin28) 均引出 AIN11，"
+                            "仅 QFN40(LH32M0G314) 无 AIN11 引出；请核对目标封装",
                             severity="WARNING"))
 
     # L15：必查 LHL_StatusTypeDef 返回值入口拦截（裸调、(void)/(void)(...)、三元/取反/逗号裸丢弃、局部赋值未读及 (void)st）
@@ -1410,15 +1439,30 @@ def check_file(sf, ctx, findings):
                 bm = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*$", f.body[:p_idx])
                 return bm.group(1) if bm else None
 
-            # 规则 A：逗号运算符左操作数必定丢弃
+            # 规则 A：逗号运算符左操作数（含外层纯分组括号包裹后处于逗号左侧）必定丢弃
+            comma_dropped = False
             after_outer = f.body[outer_end + 1:].lstrip()
             if after_outer.startswith(","):
                 nearest_owner = _paren_owner(enc_list[0]) if enc_list else None
                 if not (nearest_owner and nearest_owner not in KEYWORDS):
-                    findings.append(Finding(
-                        "L15", path, sf.line(f.body_start + m.start()),
-                        f"必查返回值的 LHL_StatusTypeDef API {name} 返回值被逗号表达式丢弃"))
-                    continue
+                    comma_dropped = True
+            if not comma_dropped:
+                for idx_e, enc in enumerate(enc_list):
+                    if _paren_owner(enc) is not None:
+                        continue
+                    c_close = match_delim(f.body, enc, "(", ")")
+                    if c_close < outer_end:
+                        continue
+                    if f.body[c_close + 1:].lstrip().startswith(","):
+                        outer_owner = _paren_owner(enc_list[idx_e + 1]) if idx_e + 1 < len(enc_list) else None
+                        if not (outer_owner and outer_owner not in KEYWORDS):
+                            comma_dropped = True
+                            break
+            if comma_dropped:
+                findings.append(Finding(
+                    "L15", path, sf.line(f.body_start + m.start()),
+                    f"必查返回值的 LHL_StatusTypeDef API {name} 返回值被逗号表达式丢弃"))
+                continue
 
             # 规则 B：外层控制条件或上层函数实参消费
             consumed = False
@@ -1433,20 +1477,27 @@ def check_file(sf, ctx, findings):
             if consumed:
                 continue
 
-            # 规则 C：完整语句级消费判定
-            stmt_start = max(f.body.rfind(";", 0, outer_start),
-                             f.body.rfind("{", 0, outer_start),
-                             f.body.rfind("}", 0, outer_start)) + 1
-            semi_pos = find_matching_semi(f.body, outer_end + 1)
+            # 规则 C：完整语句级消费判定（以最外层纯分组括号为锚点，防止分组 ')' 截断 find_matching_semi）
+            top_start = enc_list[-1] if enc_list else outer_start
+            if enc_list:
+                top_end = match_delim(f.body, enc_list[-1], "(", ")")
+                if top_end < outer_end:
+                    top_end = outer_end
+            else:
+                top_end = outer_end
+            stmt_start = max(f.body.rfind(";", 0, top_start),
+                             f.body.rfind("{", 0, top_start),
+                             f.body.rfind("}", 0, top_start)) + 1
+            semi_pos = find_matching_semi(f.body, top_end + 1)
             if semi_pos < 0:
                 continue
             expr_start = stmt_start
             # 循环剥除语句前缀：else / do / case ...: / default: / label: / 无花括号 if/while/for(...)
-            while expr_start < outer_start:
+            while expr_start < top_start:
                 s = f.body[expr_start:semi_pos]
                 ls = len(s) - len(s.lstrip())
                 s_off = expr_start + ls
-                rem = f.body[s_off:outer_start]
+                rem = f.body[s_off:top_start]
                 m_kw = re.match(r"^(?:else|do)\b\s*", rem)
                 if m_kw:
                     expr_start = s_off + m_kw.end()
@@ -1455,7 +1506,7 @@ def check_file(sf, ctx, findings):
                 if m_ctrl:
                     cp_open = s_off + m_ctrl.end() - 1
                     cp_close = match_delim(f.body, cp_open, "(", ")")
-                    if cp_close > 0 and cp_close < outer_start:
+                    if cp_close > 0 and cp_close < top_start:
                         expr_start = cp_close + 1
                         continue
                 m_case = re.match(r"^(?:case\b[^?:;]*|default|[A-Za-z_][A-Za-z0-9_]*)\s*:\s*", rem)
@@ -1465,25 +1516,43 @@ def check_file(sf, ctx, findings):
                 break
 
             expr = f.body[expr_start:semi_pos]
-            rel_start = outer_start - expr_start
             if re.match(r"^\s*return\b", expr):
                 continue
 
-            # 按顶层逗号切分，找到包含本调用的子表达式段
-            seg_start, seg_end = 0, len(expr)
-            for s0, s1 in split_top_level_comma_spans(expr):
-                if s0 <= rel_start < s1:
-                    seg_start, seg_end = s0, s1
-                    break
-            seg_raw = expr[seg_start:seg_end]
-            lpad = len(seg_raw) - len(seg_raw.lstrip())
-            seg = seg_raw.lstrip()
-            seg_rel_start = rel_start - (seg_start + lpad)
-            before_call = seg[:seg_rel_start]
+            # 迭代剥除外层冗余分组括号并沿顶层逗号分段下降，直至定位核心子表达式
+            cur = expr
+            c_start = outer_start - expr_start
+            c_end = outer_end - expr_start
+            while True:
+                cur2, s2, e2, stripped = strip_wrapping_parens(cur, c_start, c_end)
+                if stripped:
+                    cur, c_start, c_end = cur2, s2, e2
+                    continue
+                spans = split_top_level_comma_spans(cur)
+                if len(spans) > 1:
+                    chosen = None
+                    for s0, s1 in spans:
+                        if s0 <= c_start < s1:
+                            chosen = (s0, s1)
+                            break
+                    if chosen is not None:
+                        s0, s1 = chosen
+                        seg_raw = cur[s0:s1]
+                        lpad = len(seg_raw) - len(seg_raw.lstrip())
+                        cur = seg_raw.lstrip()
+                        c_start -= s0 + lpad
+                        c_end -= s0 + lpad
+                        continue
+                break
 
-            # 段内调用之前是否存在赋值运算符 '='
-            if re.search(r"(?<![=!<>+\-*/%&|^])=(?!=)", before_call):
-                m_var = local_assign_re.match(seg)
+            lpad = len(cur) - len(cur.lstrip())
+            cur = cur.lstrip()
+            c_start -= lpad
+            before_call = cur[:max(0, c_start)]
+
+            # 顶层赋值消费判定（含 int st = (g(1), call) 与 (st = call)）
+            if has_top_level_assign(cur, max(0, c_start)):
+                m_var = local_assign_re.match(cur)
                 if m_var:
                     var_name = m_var.group(1)
                     rest = f.body[semi_pos + 1:]
@@ -1497,14 +1566,14 @@ def check_file(sf, ctx, findings):
                 continue
 
             # 无赋值目标且未被控制条件/函数实参/return 消费：一律拦截
-            if re.search(r"\(\s*void\s*\)\s*$", before_call):
+            if re.search(r"^\s*\(\s*void\s*\)", cur) or re.search(r"\(\s*void\s*\)\s*$", before_call):
                 findings.append(Finding(
                     "L15", path, sf.line(f.body_start + m.start()),
                     f"必查返回值的 LHL_StatusTypeDef API {name} 禁止用 (void) 静默丢弃返回值"))
             else:
                 findings.append(Finding(
                     "L15", path, sf.line(f.body_start + m.start()),
-                    f"必查返回值的 LHL_StatusTypeDef API {name} 返回值未检查（覆盖裸调/三元/取反/逗号丢弃），请检查 != LHL_OK"))
+                    f"必查返回值的 LHL_StatusTypeDef API {name} 返回值未检查（覆盖裸调/三元/取反/逗号/括号表达式），请检查 != LHL_OK"))
 
 
 def check_project(sources, ctx, findings):

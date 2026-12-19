@@ -1,8 +1,8 @@
-# LH32M0G3XX Agent Skill（v1.2.1）
+# LH32M0G3XX Agent Skill（v1.2.2）
 
 面向苏州领慧立芯（Legend Semi）**LH32M0G3XX** 系列 Cortex-M0+ MCU（含 LH32M0G314 等）裸机嵌入式 C / Keil（ARMCLANG）工程的 Agent Skill，主线场景为工业变送器信号链（Σ-Δ ADC 采集 → 换算 → DAC 4–20mA 环路 / HART 输出）。
 
-> **版本**：`v1.2.1`（与 `scripts/validate_lh32.py --version` 及 `evals/evals.json` 保持一致）  
+> **版本**：`v1.2.2`（与 `scripts/validate_lh32.py --version` 及 `evals/evals.json` 保持一致）  
 > **Skill 名称（frontmatter `name`）**：`lh32m0g3xx`  
 > **不适用于**：RTOS 工程、非领慧 LH32 芯片、纯硬件原理图评审。
 
@@ -15,7 +15,7 @@
   - **审查**：先输出「必须改 / 建议改」两栏，确认范围前不擅自整文件重写。
   - **排障**：先匹配已知坑位表，一次只改一个变量，禁止顺手重构无关代码。
 - **12 条已知坑位（P-01 ～ P-12）**：汇总上板实测、RM PreB 手册约束与 SDK/启动文件源码核对，覆盖 20 秒 IWDG 上电默认复位、IEXC/DAC 回流混接、`FB`/`AIN9` 与 `AIN10/FILTER/HART` 复用互斥、QFN40（LH32M0G314）无 `AIN11`、5V 档 `AVDD > 5.02V`、HART `FILTER_EN`、`TM1622B` 初始化顺序、Keil `QSPI_IRQHandlern` 尾 `n` 拼写、`REFN` 悬空饱和、`P0.0` 与 LHE2700 `CD` 对打、14 个 SDK 声明未实现符号及 `LHL_ADC_GetPending(ADCx, ADC_IT_RDY)` 缺陷等。
-- **纯标准库 Python 3 静态纪律校验器**：内置 `scripts/validate_lh32.py`（`v1.2.1`，**31 条规则**：R1–R3, R5–R11, R13–R17, R99, L1–L15）及 **76 项**规则单测与 RED/GREEN 静态门禁夹具，零第三方依赖。
+- **纯标准库 Python 3 静态纪律校验器**：内置 `scripts/validate_lh32.py`（`v1.2.2`，**31 条规则**：R1–R3, R5–R11, R13–R17, R99, L1–L15）及 **77 项**规则单测与 RED/GREEN 静态门禁夹具，零第三方依赖。
 - **透明的能力验证边界**：明确区分本板实测、仅官方例程/源码复核与未验证配方，并如实列出正则静态检查器的天然边界（见 [scripts/README.md](scripts/README.md)）。
 
 ## 目录结构
@@ -36,9 +36,9 @@
 ├── assets/
 │   └── keil-project-layout.md    # Keil .uvprojx 目录层级、23/22/21 驱动计数与伞形头归属
 ├── scripts/
-│   ├── validate_lh32.py          # 跨平台静态纪律检查器（v1.2.1，纯标准库 Python 3）
+│   ├── validate_lh32.py          # 跨平台静态纪律检查器（v1.2.2，纯标准库 Python 3）
 │   ├── README.md                 # 校验器用法、31 条规则表与正则边界说明
-│   └── tests/                    # 规则单元测试（76 项）与示例夹具
+│   └── tests/                    # 规则单元测试（77 项）与示例夹具
 ├── evals/
 │   ├── evals.json                # 静态门禁对照与待执行 LLM 抗合理化测试场景定义（S1–S4，未含实测跑分）
 │   ├── run_eval_checks.py        # 离线静态门禁 RED/GREEN 对照与严格规格校验运行器
@@ -112,7 +112,7 @@ python -B scripts/validate_lh32.py --strict --startup <工程根>/Device/LH32M0G
 # 4. 输出 JSON 报告（适合 CI 或工具集成）
 python -B scripts/validate_lh32.py --format json <工程目录>
 
-# 5. 运行规则级单元测试（预期 76/76 通过）
+# 5. 运行规则级单元测试（预期 77/77 通过）
 python -B scripts/tests/run_rule_tests.py
 
 # 6. 运行离线静态门禁 RED/GREEN 对照与 evals.json 严格规格校验（预期 8/8 通过；仅校验静态门禁，不代表 LLM 行为增益）

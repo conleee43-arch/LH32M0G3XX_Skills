@@ -29,7 +29,7 @@ AF 宏命名：`GPIO<口>_<脚>_AF_<功能>`，普通 GPIO 为 `GPIOx_AF_GPIO`�
 
 | 模拟功能 | 物理脚/通道 | 要点 |
 |---|---|---|
-| `AIN0`–`AIN11` | ADC 输入通道（`ADC0/1_AINP/AINM_AINn`） | `ADC1` 另有内部通道 `TEMPP/TEMPN`、`DACP/DACN`、`LOOPP/LOOPN`、`AVDDP/AVDDN`、`IOVDDP/IOVDDN`；**QFN40（LH32M0G314）已确认无 `AIN11` 物理引脚引出**，**QFN32 亦不可假设有 `AIN11`**；**QFN48 本仓库未随附 Datasheet 物理引脚表（未核实）**，使用前须按对应型号正式 Datasheet 逐脚实核 |
+| `AIN0`–`AIN11` | ADC 输入通道（`ADC0/1_AINP/AINM_AINn`） | `ADC1` 另有内部通道 `TEMPP/TEMPN`、`DACP/DACN`、`LOOPP/LOOPN`、`AVDDP/AVDDN`、`IOVDDP/IOVDDN`；按 **Datasheet Pre.D 实核**，**QFN32（pin22）与 QFN48（pin28）均引出 `AIN11`**，**仅 QFN40（LH32M0G314）无 `AIN11` 物理引脚引出** |
 | `FILTER` | QFN40 pin24（`AIN10/FILTER/HART`，其它封装按 Datasheet 核对） | DAC 电流/滤波模式 HART 通路滤波脚，接 `CHART`/`CFILTER`（RM §13.3.1/§13.3.2 图 26/27）；启用后 **`AIN10` 不可再作 ADC 输入或 IEXC 输出**，数字功能不得占用 |
 | `FB` | QFN40 pin23（`AIN9/FB`，其它封装按 Datasheet 核对） | 双身份脚：DAC 电压模式须片外短接 DAC 输出（QFN40 pin17，此时 **`AIN9` 不可再作 ADC 输入**）；电流模式为电流阱采样点（RM §13.3.1/§13.3.2，P-03） |
 | DAC 输出 | QFN40 pin17（`DAC/OWI1`，其它封装按 Datasheet 核对） | DAC 输出与 `OWI1` 复用，用 DAC 则不可再用 `OWI1` |
@@ -49,6 +49,6 @@ SWD 调试脚（RM §24.2）必须在引脚表预留、禁止分给外设；具�
 
 1. **同脚多用**：同一 `P口.脚` 不得重复分配（时分复用须显式申报）。
 2. **模拟/数字互斥**：`FILTER`（`AIN10/FILTER/HART`）、`FB`（`AIN9/FB`）、`DAC` 输出脚禁被数字 AF 占用；用 `AIN9` 则不得启用 DAC 电压模式（由 validator `L13` 检查）；启用 DAC 滤波/HART 时 `AIN10` 不可再作 ADC 输入或 IEXC 输出（由 validator `L14` 检查）。
-3. **回流与通道白名单**：IEXC 输出脚仅限头文件枚举 `AIN2/3/4/5/7/8/10/11`（validator `L14` 检查），其中 QFN40（LH32M0G314）确认无 `AIN11`（QFN32 亦不可假设有；QFN48 未随仓核实 Datasheet，启用前须对照正式 Datasheet 实核），回流与 DAC 环路分开声明。
+3. **回流与通道白名单**：IEXC 输出脚仅限头文件枚举 `AIN2/3/4/5/7/8/10/11`（validator `L14` 检查）；按 Datasheet Pre.D 实核，QFN32（pin22）与 QFN48（pin28）均引出 `AIN11`，仅 QFN40（LH32M0G314）无 `AIN11`，回流与 DAC 环路分开声明。
 4. **SWD 预留**：确认调试脚未分配外设。
 5. **MANIFEST 对照**：各 `.c` 文件头 `pins:` 行汇总与引脚总表逐项对齐，防止跨文件冲突（validator `R14` 检查）。

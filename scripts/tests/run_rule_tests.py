@@ -765,8 +765,8 @@ def main():
                               capture_output=True, text=True, encoding="utf-8")
     p_ver = subprocess.run([sys.executable, "-B", VALIDATOR, "--version"],
                            capture_output=True, text=True, encoding="utf-8")
-    if p_noarg.returncode == 2 and p_badinc.returncode == 2 and p_ver.returncode == 0 and "1.2.1" in p_ver.stdout:
-        print("PASS cli-exit2-and-version: 无参数/无效 --inc 返回 2 且 --version=1.2.1")
+    if p_noarg.returncode == 2 and p_badinc.returncode == 2 and p_ver.returncode == 0 and "1.2.2" in p_ver.stdout:
+        print("PASS cli-exit2-and-version: 无参数/无效 --inc 返回 2 且 --version=1.2.2")
     else:
         failures.append(f"cli-exit2-and-version: noarg={p_noarg.returncode}, badinc={p_badinc.returncode}, ver={p_ver.stdout.strip()}")
         print("FAIL cli-exit2-and-version")
@@ -1069,11 +1069,11 @@ def main():
     no_ctx_item = dict(base_item)
     no_ctx_item.pop("context_assumptions")
     empty_p_item = dict(base_item, pressures=[])
-    bad_no_ctx = {"skill": "lh32m0g3xx", "version": "1.2.1", "description": "d", "evaluations": [no_ctx_item]}
-    bad_empty_p = {"skill": "lh32m0g3xx", "version": "1.2.1", "description": "d", "evaluations": [empty_p_item]}
-    v_sub_ok, _ = run_eval_checks.validate_version_sync(".2.1", "lh32m0g3xx-validator 1.2.1\n")
-    v_emp_ok, _ = run_eval_checks.validate_version_sync("", "lh32m0g3xx-validator 1.2.1\n")
-    v_exact_ok, _ = run_eval_checks.validate_version_sync("1.2.1", "lh32m0g3xx-validator 1.2.1\n")
+    bad_no_ctx = {"skill": "lh32m0g3xx", "version": "1.2.2", "description": "d", "evaluations": [no_ctx_item]}
+    bad_empty_p = {"skill": "lh32m0g3xx", "version": "1.2.2", "description": "d", "evaluations": [empty_p_item]}
+    v_sub_ok, _ = run_eval_checks.validate_version_sync(".2.2", "lh32m0g3xx-validator 1.2.2\n")
+    v_emp_ok, _ = run_eval_checks.validate_version_sync("", "lh32m0g3xx-validator 1.2.2\n")
+    v_exact_ok, _ = run_eval_checks.validate_version_sync("1.2.2", "lh32m0g3xx-validator 1.2.2\n")
     if (run_eval_checks.validate_evals_data(bad_no_ctx, "lh32m0g3xx")
             and run_eval_checks.validate_evals_data(bad_empty_p, "lh32m0g3xx")
             and not v_sub_ok and not v_emp_ok and v_exact_ok):
@@ -1081,6 +1081,49 @@ def main():
     else:
         failures.append(f"evals-runner-strict-version-and-fields: sub={v_sub_ok} emp={v_emp_ok} exact={v_exact_ok}")
         print("FAIL evals-runner-strict-version-and-fields")
+
+    # 回归 8：L15 括号内复合表达式（三元/逗号/未读赋值/取反）全拦截，合法写法放行
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        p_bad = [
+            ("p_tern_l.c", "void f(int x) { (x ? LHL_DAC_Init(0) : 0); }\n"),
+            ("p_tern_r.c", "void f(int x) { (x ? 0 : LHL_DAC_Init(0)); }\n"),
+            ("p_comma_r.c", "void f(void) { (g(1), LHL_DAC_Init(0)); }\n"),
+            ("p_assign_unused.c", "void f(void) { int st = 0; (st = LHL_DAC_Init(0)); }\n"),
+            ("p_assign_void.c", "void f(void) { int st = 0; (st = LHL_DAC_Init(0)); (void)st; }\n"),
+            ("p_not.c", "void f(void) { (!LHL_DAC_Init(0)); }\n"),
+            ("p_comma_assign_unused.c", "void f(void) { int st = 0; (g(1), (st = LHL_DAC_Init(0))); }\n"),
+            ("p_tern_in_comma_assign.c", "void f(int x) { int st = ((x ? LHL_DAC_Init(0) : 0), 1); if (st) {} }\n"),
+        ]
+        p_ok = [
+            ("p_assign_checked.c", "void f(void) { int st = 0; (st = LHL_DAC_Init(0)); if (st != LHL_OK) {} }\n"),
+            ("p_comma_assigned_ok.c", "void f(void) { int st = (g(1), LHL_DAC_Init(0)); if (st != LHL_OK) {} }\n"),
+            ("p_if_tern_ok.c", "void f(int x) { if ((x ? LHL_DAC_Init(0) : LHL_OK) != LHL_OK) {} }\n"),
+            ("p_ret_tern_ok.c", "int f(int x) { return (x ? LHL_DAC_Init(0) : LHL_OK); }\n"),
+        ]
+        miss = []
+        for fn, content in p_bad:
+            fp = os.path.join(td, fn)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            rc, rep, _ = run_validator([fp])
+            hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+            if not (rc == 1 and "L15" in hit):
+                miss.append((fn, rc, sorted(hit)))
+        fps = []
+        for fn, content in p_ok:
+            fp = os.path.join(td, fn)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            rc, rep, _ = run_validator([fp])
+            hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+            if "L15" in hit:
+                fps.append((fn, rc, sorted(hit)))
+        if not miss and not fps:
+            print("PASS L15-parenthesized-compound-expressions: 括号内三元/逗号/未读赋值/取反全拦截且合法放行")
+        else:
+            failures.append(f"L15-parenthesized-compound-expressions: miss={miss} fps={fps}")
+            print("FAIL L15-parenthesized-compound-expressions")
 
     total = len(CASES) + len(EXTRA_CASES) + extra_checks
     print(f"\n{total - len(failures)}/{total} 通过")
