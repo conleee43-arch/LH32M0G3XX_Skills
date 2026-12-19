@@ -16,12 +16,12 @@
 - **修法**：板级接法与代码注释双处声明回流落点分离（validator `L4` 检查）。
 - **依据**：RM PreB §12.3.1.5 / §13.3.2。
 
-## P-03 DAC 电压模式 FB 悬空或误用 AIN9
+## P-03 DAC 电压模式 FB 悬空或误用 AIN9（及 AIN10/FILTER 复用）
 
-- **症状**：DAC 电压输出不跟随，或 `AIN9` 读数严重异常。
-- **原因**：电压输出模式（RM §13.3.1 图 26）下 `FB`（pin23）须片外短接到 `pin17`（DAC/`OWI1`）作反馈，短接后 `AIN9` 不能再作 ADC 输入；电流模式下 `FB` 为电流阱采样点，不可混用。
-- **修法**：按模式在接线表二选一申报（validator `L3`、`L13` 检查）。
-- **依据**：RM PreB §13.3.1 / §13.3.2。
+- **症状**：DAC 电压输出不跟随，或 `AIN9` / `AIN10` 读数严重异常。
+- **原因**：电压输出模式（RM §13.3.1 图 26）下 `FB`（`AIN9/FB`，QFN40 pin23，其它封装按 Datasheet 核对）须片外短接到 DAC 输出脚（`DAC/OWI1`，QFN40 pin17）作反馈，短接后 `AIN9` 不能再作 ADC 输入；电流模式下 `FB` 为电流阱采样点，不可混用。另 `AIN10` 与 `FILTER/HART`（QFN40 pin24）同脚复用，启用 DAC 滤波或 HART 时 `AIN10` 不可再作 ADC/IEXC 通道。
+- **修法**：按模式在接线表二选一申报（validator `L3`、`L13`、`L14` 检查）。
+- **依据**：RM PreB §13.3.1 / §13.3.2 图 26/27。
 
 ## P-04 5V 输出档不满幅与负载超限
 
@@ -34,7 +34,7 @@
 
 - **症状**：4–20mA 静态电流正常但 HART FSK 无调制，或环路电流偏移。
 - **原因链**：`FILTER_EN` 未置 1；`CHART`(1nF) / `CFILTER`(47nF) 未按图 27 接；外置 NPN＋50Ω＋`FB` 未成回路；`DAC_DATA` 换算公式错误。
-- **修法**：走 RM §13.3.2 片内通路：LHE2700 `HART_OUT`→`CHART`→`FILTER`、`CFILTER` 对 AGND、`DAC_CURRENT_MODE`＋`Filter = ENABLE`（validator `L2` 检查），`ILOOP = DAC_DATA / 2^16 × 24 mA`。
+- **修法**：走 RM §13.3.2 片内通路：LHE2700 `HART_OUT`→`CHART`→`FILTER`（`AIN10/FILTER/HART`，QFN40 pin24，其它封装按 Datasheet 核对，启用后 `AIN10` 不可作 ADC/IEXC）、`CFILTER` 对 AGND、`DAC_CURRENT_MODE`＋`Filter = ENABLE`（validator `L2` 检查），`ILOOP = DAC_DATA / 2^16 × 24 mA`。
 - **依据**：RM PreB §13.3.2 图 27；HART 发送上板实测。
 
 ## P-06 TM1622B 引脚与只写及初始化顺序约束

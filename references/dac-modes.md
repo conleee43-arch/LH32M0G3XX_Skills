@@ -1,7 +1,7 @@
 # dac-modes —— DAC 三模式：电压 / 4-20mA（HART 通路）/ PWM（RM §13）
 
 > **验证状态（分模式说清）**：
-> - **电压模式：已验证**（`DAC_VOLTAGE_MODE`＋2.5V 档输出正弦波）。
+> - **电压模式：仅官方例程/源码复核**（本仓库无独立上板记录，字段口径核对自 `DAC_VOUT` 例程与 `lh32m0g3x_dac.h/.c`）。
 > - **电流模式与 HART 发送通路：4mA 点与测试码已上板**（4mA 恒流点码值 10923，250Ω 上 1.00V；HART 发送 `{0x55,0xAA}` 测试码在 250Ω 上约 250mV p-p，即约 1mA p-p 注入）。4mA 以外量程点、HART 协议帧与接收通路**未验证**。
 > - **PWM 模式、管脚监测：未验证**。
 > - 三方来源：手册 RM PreB §13.3.1–§13.3.6、§13.4；LHL 来源 `lh32m0g3x_dac.h/.c`。
@@ -10,7 +10,7 @@
 
 - [API 索引与 DAC_KEY 铁律](#api-索引与-dac_key-铁律)
 - [DAC_InitTypeDef 字段与位段映射](#dac_inittypedef-字段与位段映射)
-- [电压模式（已验证）](#电压模式已验证)
+- [电压模式（官方例程/源码复核）](#电压模式官方例程源码复核)
 - [电流模式与 HART 片内通路（4mA 点与发送测试码已上板）](#电流模式与-hart-片内通路4ma-点与发送测试码已上板)
 - [PWM 模式（RM §13.3.3，未验证）](#pwm-模式rm-1333未验证)
 - [管脚监测（RM §13.3.5–13.3.6，LHL API 可用，未验证）](#管脚监测rm-13351336lhl-api-可用未验证)
@@ -25,7 +25,7 @@
 | `LHL_DAC_SetData(uint16_t data)` | `void` | 内部自动拼 `DAC_KEY`（`0x6E940000`）写 `DAC_DATA` |
 | `LHL_DAC_SetRange(DAC_VOLTAGE_RANGE_t)` | `void` | 运行时改电压量程（只改 `DAC_Range` 位段） |
 
-**DAC_KEY 铁律（RM PreB §13.4 `DAC_DATA`）**：直接写 `pDAC->DAC_DATA`（偏移 `0x04`）时，高 16 位 `[31:16]` 必须写 `DAC_KEY`（`0x6E94`）；调用 `LHL_DAC_SetData` 时库内已自动拼接，勿重复叠加。
+**DAC_KEY 铁律（RM PreB §13.4 `DAC_DATA`）**：直接写 `pDAC->DATA`（对应 RM PreB §13.4 `DAC_DATA` 寄存器，偏移 `0x04`；注意结构体成员名为 **`DATA`** 而非 `DAC_DATA`，见 `lh32m0g3x_dac.c:80`）时，高 16 位 `[31:16]` 必须写 `DAC_KEY`（`0x6E94`）；调用 `LHL_DAC_SetData` 时库内已自动拼接，勿重复叠加。
 
 ## `DAC_InitTypeDef` 字段与位段映射
 
@@ -44,7 +44,7 @@
 
 **Init 内部行为**：自动先开 AFE（APB2）与 DAC（APB1）时钟，先清 `DAC_EN` 再配置，最后返回 `LHL_OK`。
 
-## 电压模式（已验证）
+## 电压模式（官方例程/源码复核）
 
 ```c
 DAC_InitStructure.Output_Mode        = DAC_OUTPUT;
@@ -60,13 +60,13 @@ LHL_DAC_Start();
 ```
 
 板级约束：
-- **FB 短接（P-03）**：电压模式下 `FB`（pin23）须片外短接到 `pin17`（DAC/`OWI1`），短接后 **`AIN9` 不可再作 ADC 输入**。
+- **FB 短接（P-03）**：电压模式下 `FB`（QFN40 pin23，其它封装以 Datasheet 为准）须片外短接到 DAC 输出脚（`DAC/OWI1`，QFN40 pin17），短接后 **`AIN9` 不可再作 ADC 输入**。
 - **5V 绝对档（P-04）**：`DAC_VOLTAGE_RANGE_5V` 要求 `AVDD > 5.02V`；负载 ≥1kΩ、电容负载 ≤22nF（§13.3.1）。
-- **管脚互斥**：`pin17` 与 `OWI1` 复用，启用 DAC 输出不能再用 `OWI1`。
+- **管脚互斥**：`DAC/OWI1`（QFN40 pin17，其它封装以 Datasheet 为准）复用，启用 DAC 输出不能再用 `OWI1`；若开启滤波，复用脚 `AIN10/FILTER/HART`（QFN40 pin24）不可再作 ADC/IEXC 通道。
 
 ## 电流模式与 HART 片内通路（4mA 点与发送测试码已上板）
 
-- **片内通路（RM §13.3.2 图 27）**：LHE2700 `HART_OUT` → `CHART`（1nF）→ `FILTER`（pin24）；`CFILTER`（47nF）对 AGND；外部电流阱为 NPN＋50Ω 采样电阻＋`FB`（pin23）。
+- **片内通路（RM §13.3.2 图 27）**：LHE2700 `HART_OUT` → `CHART`（1nF）→ `FILTER`（`AIN10/FILTER/HART`，QFN40 pin24，其它封装以 Datasheet 为准；启用后 **`AIN10` 不可再作 ADC 输入或 IEXC 输出**）；`CFILTER`（47nF）对 AGND；外部电流阱为 NPN＋50Ω 采样电阻＋`FB`（`AIN9/FB`，QFN40 pin23），同时占用 DAC 输出脚（QFN40 pin17）与 `LOOPN` 环路端子。
 - **核心参数**：`DAC_Mode = DAC_CURRENT_MODE`、`Filter = ENABLE`；换算公式 **`ILOOP = DAC_DATA / 2^16 × 24 mA`**（4mA ≈ 10923，20mA ≈ 54613）。
 - **回流隔离（P-02）**：环路回流走 `Loop-/LOOPN`（−1.2V~0V），与 IEXC 回流（回 AGND）物理分开。
 - 异常排障链（P-05）：`FILTER_EN` → `CHART`/`CFILTER` → 电流阱回路 → `DAC_DATA` 换算。

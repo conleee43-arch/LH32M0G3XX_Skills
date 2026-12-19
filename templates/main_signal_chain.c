@@ -1,7 +1,7 @@
 /******************************************************************************
  * 模板：main_signal_chain.c —— 变送器主信号链骨架
  * ADC0 单路差分采集（未验证）→ UART0 打印 → DAC 环路输出
- * （验证边界：电压模式已验证；电流模式 4mA 恒流点与 HART 发送测试码已上板，
+ * （验证边界：电压模式仅官方例程/源码复核；电流模式 4mA 恒流点与 HART 发送测试码已上板，
  *  其余电流点及 HART 接收/协议帧未验证；ADC 仅单端一档曾上板，差分与双路均未验证）
  ******************************************************************************
  * 抽取出处（逐段对应，可回源核对）：
@@ -22,21 +22,20 @@ module: main_signal_chain
 track: lhl-api
 mcu: LH32M0G314
 manual: RM PreB §17.3.1, §4, §20, §12, §13.3.1, §13.3.2
-pins: P0.0 (LED, GPIO_OUT), P0.1 (UART0_RX, AF_SIN0), P0.2 (UART0_TX, AF_SOUT0), AIN0 (ADC0_AINP, ANALOG), AIN1 (ADC0_AINM, ANALOG), FILTER (DAC pin24, ANALOG), FB (DAC pin23, ANALOG)
+pins: P0.0 (LED, GPIO_OUT), P0.1 (UART0_RX, AF_SIN0), P0.2 (UART0_TX, AF_SOUT0), AIN0 (ADC0_AINP, ANALOG), AIN1 (ADC0_AINM, ANALOG), DAC_OUT (VDAC, QFN40 pin17, ANALOG), FILTER (HART_FLT, QFN40 pin24, ANALOG), FB (CURRENT_FB, QFN40 pin23, ANALOG), LOOPN (Loop-, ANALOG)
 vectors: (none)
 clocks: RCC_SYSCLK_SRC_HSI_DIV2, RCC_SYSCLK_DIV4, RCC_APB2ENR_AFEEN/ADC0EN (库内开启), RCC_APB1ENR_DACEN (库内开启)
 regdirect: (none)
 depends: lh32m0g3x_iwdg.c, lh32m0g3x_rcc.c, lh32m0g3x_gpio.c, lh32m0g3x_uart.c, lh32m0g3x_adc.c, lh32m0g3x_dac.c, lh32m0g3x_lhl.c
 === END MANIFEST === */
-/* 若切换为 DAC_Config_VoltageMode()，MANIFEST pins 须补充 DAC_OUT (pin17, ANALOG) 且 AIN9 禁作 ADC 输入 */
+/* 注：QFN40 pin24 与 AIN10 复用（启用滤波/HART 时禁作 ADC/IEXC）；pin23 与 AIN9 复用（切换电压模式时移除 LOOPN，FB 短接 DAC_OUT 且 AIN9 禁作 ADC 输入） */
 
 /* Includes ------------------------------------------------------------------*/
 #include "lh32m0xx_lhl.h"
 
-/* printf 经 lh32m0g3x_lhl.c 重定向至 UART0（Keil 需勾选 MicroLIB，工程伞形头 lh32m0xx_lhl.h 通常已定义） */
-#ifndef LHL_UART_PRINTF
-#define LHL_UART_PRINTF               pUART0
-#endif
+/* printf 经独立编译单元 lh32m0g3x_lhl.c 的 fputc 重定向至 UART0：
+ * 必须在工程伞形头 lh32m0xx_lhl.h（或编译器 -D 宏）中定义 LHL_UART_PRINTF（例如 pUART0），
+ * 并勾选 Keil MicroLIB。写在 .c 内且置于 include 之后对 lhl.c 无效。 */
 
 /* Private define ------------------------------------------------------------*/
 #define TEMPLATE_LED_PORT             pGPIO0
@@ -237,9 +236,9 @@ LHL_StatusTypeDef ADC_ReadVoltage(ADC_ID_t ADCx, ADC_InitTypeDef *init, float *o
 }
 
 /******************************************************************************
- * DAC 电压模式配置（已验证写法，出处：DAC_VOUT 例程 DAC_Config()）。
- * 注意板级：FB(pin23) 必须片外短接到 pin17 输出节点，短接后 AIN9 不可用（P-03）；
- * 5V 档要求 AVDD>5.02V（P-04）。本模板按纪律补查 LHL_DAC_Init 返回值（例程未查）。
+ * DAC 电压模式配置（官方例程/源码复核，出处：DAC_VOUT 例程 DAC_Config()，无本仓库独立上板记录）。
+ * 注意板级：FB(QFN40 pin23) 必须片外短接到 DAC_OUT(QFN40 pin17) 输出节点，短接后 AIN9 不可用（P-03）；
+ * 其它封装脚号以对应 Datasheet 为准；5V 档要求 AVDD>5.02V（P-04）。本模板按纪律补查 LHL_DAC_Init 返回值（例程未查）。
  ******************************************************************************/
 void DAC_Config_VoltageMode(void)
 {
@@ -266,9 +265,9 @@ void DAC_Config_VoltageMode(void)
 /******************************************************************************
  * DAC 电流模式（4-20mA 环路）配置，RM PreB §13.3.2 片内通路。
  * 4mA 恒流点与 HART 发送测试码已上板，其余量程点与 HART 接收/协议未验证。
- * 板级必须同时成立（见 references/dac-modes.md 与 P-05）：
- *   LHE2700 HART_OUT → CHART(1nF) → FILTER(pin24)；CFILTER(47nF) 对 AGND；
- *   电流阱 = 外置 NPN + 50Ω 采样电阻 + FB(pin23)；FILTER_EN 必须为 1。
+ * 板级必须同时成立（见 references/dac-modes.md 与 P-05；脚号为 QFN40 参考，其它封装以 Datasheet 为准）：
+ *   LHE2700 HART_OUT → CHART(1nF) → FILTER(AIN10/FILTER/HART, QFN40 pin24，启用后 AIN10 不可作 ADC/IEXC)；CFILTER(47nF) 对 AGND；
+ *   电流阱 = 外置 NPN + 50Ω 采样电阻 + FB(QFN40 pin23) + DAC_OUT(QFN40 pin17) + LOOPN；FILTER_EN 必须为 1。
  ******************************************************************************/
 void DAC_Config_CurrentMode(void)
 {

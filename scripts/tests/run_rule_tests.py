@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""规则级单测：覆盖 29 条规则、运行时夹具逻辑、IAR 自动识别与 CLI 退出码。
+"""规则级单测：覆盖 31 条规则、运行时夹具逻辑、IAR 自动识别、跨文件修复与 CLI 退出码。
 
 用法：python -B scripts/tests/run_rule_tests.py
 退出码 0=全绿，1=有失败。
@@ -18,7 +18,7 @@ INC = os.path.join(HERE, "fixtures", "inc")
 INC_WITH_LIB = os.path.join(HERE, "fixtures", "with_lib", "inc")
 SNIP = os.path.join(HERE, "rule_snippets")
 
-# 规则 -> 触发文件（相对 rule_snippets/）；R99 用不存在的路径；R16/L10 走专项夹具
+# 规则 -> 触发文件（相对 rule_snippets/）；R99 用不存在的路径；R16/R17/L10/L15 走专项夹具
 CASES = {
     "R1": ["R1.c"], "R2": ["R2_a.c", "R2_b.c"], "R3": ["R3.c"],
     "R5": ["R5.c"], "R6": ["R6.c"], "R7": ["R7.c"], "R8": ["R8.c"],
@@ -45,14 +45,14 @@ EXTRA_CASES = [
 ]
 
 
-def run_validator(paths, extra=(), inc=INC, use_default_startup=True):
+def run_validator(paths, extra=(), inc=INC, use_default_startup=True, env=None):
     cmd = [sys.executable, "-B", VALIDATOR]
     if use_default_startup:
         cmd.extend(["--startup", STARTUP])
     if inc is not None:
         cmd.extend(["--inc", inc])
     cmd.extend(["--format", "json", *extra, *paths])
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", env=env)
     try:
         report = json.loads(proc.stdout)
     except json.JSONDecodeError:
@@ -112,6 +112,154 @@ def main():
             failures.append(f"R16-bom: rc={rc} err={err}")
             print("FAIL R16-bom")
 
+    # R11：.c 文件内 #define LHL_UART_PRINTF 假修复必须仍报 R11
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        c_file = os.path.join(td, "main.c")
+        with open(c_file, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#define LHL_UART_PRINTF pUART0\n"
+                "int main(void) { LHL_IWDG_Stop(); printf(\"hi\\n\"); while (1) {} }\n"
+            )
+        rc, report, err = run_validator([c_file])
+        r11 = [f for f in (report or {}).get("findings", []) if f["rule"] == "R11"]
+        if report is not None and r11 and "lh32m0xx_lhl.h" in r11[0]["message"]:
+            print("PASS R11-dot-c-fake-fix: .c 内定义宏仍命中 R11")
+        else:
+            failures.append(f"R11-dot-c-fake-fix: rc={rc} findings={report and report.get('findings')}")
+            print("FAIL R11-dot-c-fake-fix")
+
+    # R13：pinpos>=8（P0.8/P2.5/GPIO_PIN_8）必须命中 R13 防移位 UB
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        c_file = os.path.join(td, "ub.c")
+        with open(c_file, "w", encoding="utf-8") as fh:
+            fh.write("/* P0.8 and P2.5 */\nvoid f(void) { unsigned int p = GPIO_PIN_8; (void)p; }\n")
+        rc, report, err = run_validator([c_file])
+        r13 = [f for f in (report or {}).get("findings", []) if f["rule"] == "R13"]
+        if report is not None and rc == 1 and len(r13) >= 3:
+            print(f"PASS R13-pin8-ub: 命中 {len(r13)} 条 R13")
+        else:
+            failures.append(f"R13-pin8-ub: rc={rc} r13={r13}")
+            print("FAIL R13-pin8-ub")
+
+    # R17：--strict 下缺 MANIFEST 命中 R17；非 --strict 不报
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        c_file = os.path.join(td, "noman.c")
+        with open(c_file, "w", encoding="utf-8") as fh:
+            fh.write("int main(void) { LHL_IWDG_Stop(); while (1) {} }\n")
+        rc_s, rep_s, _ = run_validator([c_file], extra=("--strict",))
+        rc_n, rep_n, _ = run_validator([c_file])
+        hit_s = {f["rule"] for f in (rep_s or {}).get("findings", [])}
+        hit_n = {f["rule"] for f in (rep_n or {}).get("findings", [])}
+        if rc_s == 1 and "R17" in hit_s and "R17" not in hit_n:
+            print("PASS R17-missing-manifest: --strict 拦截且普通模式不报")
+        else:
+            failures.append(f"R17-missing-manifest: strict={hit_s} normal={hit_n} rc_s={rc_s}")
+            print("FAIL R17-missing-manifest")
+
+    # R17：track: lhl-api 与非空 regdirect 冲突命中 R17
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        c_file = os.path.join(td, "conflict.c")
+        with open(c_file, "w", encoding="utf-8") as fh:
+            fh.write(
+                "/* === LH32 MANIFEST ===\n"
+                "module: test\n"
+                "track: lhl-api\n"
+                "regdirect: DAC CLAMPH (§13.4)\n"
+                "=== END MANIFEST === */\n"
+                "void helper(void) {}\n"
+            )
+        rc, rep, _ = run_validator([c_file], extra=("--strict",))
+        hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+        if rc == 1 and "R17" in hit:
+            print("PASS R17-track-conflict: track 与 regdirect 冲突命中 R17")
+        else:
+            failures.append(f"R17-track-conflict: rc={rc} hit={hit}")
+            print("FAIL R17-track-conflict")
+
+    # L15：必查 LHL_StatusTypeDef 返回值入口裸调拦截，带检查放行
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        c_bad = os.path.join(td, "bare.c")
+        c_ok = os.path.join(td, "checked.c")
+        with open(c_bad, "w", encoding="utf-8") as fh:
+            fh.write("void cfg(void) { LHL_DAC_Init(&d); }\n")
+        with open(c_ok, "w", encoding="utf-8") as fh:
+            fh.write("void cfg(void) { if (LHL_DAC_Init(&d) != LHL_OK) { while (1) {} } }\n")
+        rc_bad, rep_bad, _ = run_validator([c_bad])
+        rc_ok, rep_ok, _ = run_validator([c_ok])
+        hit_bad = {f["rule"] for f in (rep_bad or {}).get("findings", [])}
+        hit_ok = {f["rule"] for f in (rep_ok or {}).get("findings", [])}
+        if rc_bad == 1 and "L15" in hit_bad and "L15" not in hit_ok:
+            print("PASS L15-bare-status-call: 裸调拦截且已检查放行")
+        else:
+            failures.append(f"L15-bare-status-call: bad={hit_bad} ok={hit_ok} rc_bad={rc_bad}")
+            print("FAIL L15-bare-status-call")
+
+    # L14：EXC_CURRENT_AIN10 与 DAC_CURRENT_MODE 互斥（VIOLATION）及 AIN11 封装差异（WARNING）
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        c_ain10 = os.path.join(td, "ain10.c")
+        c_ain11 = os.path.join(td, "ain11.c")
+        with open(c_ain10, "w", encoding="utf-8") as fh:
+            fh.write(
+                "void f(void) {\n"
+                "    s.DAC_Mode = DAC_CURRENT_MODE; s.Filter = ENABLE;\n"
+                "    LHL_ADC_StartExcitationCurrent(EXC_CURRENT_SRC0, EXC_CURRENT_100uA, EXC_CURRENT_AIN10);\n"
+                "}\n"
+            )
+        with open(c_ain11, "w", encoding="utf-8") as fh:
+            fh.write(
+                "void f(void) {\n"
+                "    LHL_ADC_StartExcitationCurrent(EXC_CURRENT_SRC0, EXC_CURRENT_100uA, EXC_CURRENT_AIN11);\n"
+                "}\n"
+            )
+        rc10, rep10, _ = run_validator([c_ain10])
+        rc11, rep11, _ = run_validator([c_ain11])
+        l14_10 = [f for f in (rep10 or {}).get("findings", []) if f["rule"] == "L14" and f["severity"] == "VIOLATION"]
+        l14_11 = [f for f in (rep11 or {}).get("findings", []) if f["rule"] == "L14" and f["severity"] == "WARNING"]
+        if rc10 == 1 and l14_10 and rc11 == 0 and l14_11:
+            print("PASS L14-ain10-ain11: AIN10 互斥 VIOLATION 且 AIN11 封装差异 WARNING")
+        else:
+            failures.append(f"L14-ain10-ain11: rc10={rc10} l14_10={l14_10} rc11={rc11} l14_11={l14_11}")
+            print("FAIL L14-ain10-ain11")
+
+    # 空目录拒绝假绿（R99，退出码 1）
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        rc, rep, _ = run_validator([td])
+        hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+        if rc == 1 and "R99" in hit:
+            print("PASS empty-dir-r99: 空目录命中 R99 且退出码 1")
+        else:
+            failures.append(f"empty-dir-r99: rc={rc} hit={hit}")
+            print("FAIL empty-dir-r99")
+
+    # 非 UTF-8 stdout（ASCII 与 GBK）均不崩溃
+    extra_checks += 1
+    ok_enc = True
+    enc_errs = []
+    for enc in ("ascii", "gbk"):
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = enc
+        proc = subprocess.run(
+            [sys.executable, "-B", VALIDATOR, "--strict", "--startup", STARTUP, "--inc", INC,
+             os.path.join(HERE, "compliant")],
+            capture_output=True, env=env
+        )
+        stderr_txt = proc.stderr.decode("utf-8", errors="replace")
+        if proc.returncode != 0 or "UnicodeEncodeError" in stderr_txt:
+            ok_enc = False
+            enc_errs.append((enc, proc.returncode, stderr_txt[-200:]))
+    if ok_enc:
+        print("PASS non-utf8-stdout: ascii 与 gbk 管道均正常退出码 0")
+    else:
+        failures.append(f"non-utf8-stdout: {enc_errs}")
+        print("FAIL non-utf8-stdout")
+
     # IAR 工程自动识别（并存 KEIL/IAR 启动文件时含 .ewp 不误报 QSPI_IRQHandler）
     extra_checks += 1
     with tempfile.TemporaryDirectory() as td:
@@ -136,9 +284,7 @@ def main():
                 "void QSPI_IRQHandler(void) {}\n"
                 "int main(void) {\n"
                 "    LHL_IWDG_Stop();\n"
-                "    while(1) {\n"
-                "        /* main idle loop placeholder for startup auto-detect test */\n"
-                "    }\n"
+                "    while(1) {}\n"
                 "}\n"
             )
         rc, report, err = run_validator([proj_dir], inc=None, use_default_startup=False)
@@ -148,31 +294,101 @@ def main():
             failures.append(f"iar-startup-auto: rc={rc} startup={report and report.get('startup')} findings={report and report.get('findings')}")
             print("FAIL iar-startup-auto")
 
-    # CLI 退出码 2 验证（无参数 & 无效 --inc）
+    # IAR 兄弟工程隔离：单扫 ProjA/main.c 不得被兄弟目录 ProjB/IAR/*.ewp 误判
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        keil_s = os.path.join(td, "Device", "LH32M0G3x", "KEIL", "startup_lh32m0g3x.s")
+        iar_s = os.path.join(td, "Device", "LH32M0G3x", "IAR", "startup_lh32m0g3x.s")
+        proja = os.path.join(td, "Example", "ProjA")
+        projb = os.path.join(td, "Example", "ProjB", "IAR")
+        os.makedirs(os.path.dirname(keil_s), exist_ok=True)
+        os.makedirs(os.path.dirname(iar_s), exist_ok=True)
+        os.makedirs(proja, exist_ok=True)
+        os.makedirs(projb, exist_ok=True)
+        with open(keil_s, "w", encoding="utf-8") as fh:
+            fh.write("    DCD __initial_sp\n    DCD Reset_Handler\n" +
+                     "".join(f"    DCD IRQ{i}_Handler\n" for i in range(10)) +
+                     "    DCD QSPI_IRQHandlern\n")
+        with open(iar_s, "w", encoding="utf-8") as fh:
+            fh.write("    DCD __initial_sp\n    DCD Reset_Handler\n" +
+                     "".join(f"    DCD IRQ{i}_Handler\n" for i in range(10)) +
+                     "    DCD QSPI_IRQHandler\n")
+        with open(os.path.join(projb, "ProjB.ewp"), "w", encoding="utf-8") as fh:
+            fh.write("<project/>\n")
+        main_a = os.path.join(proja, "main.c")
+        with open(main_a, "w", encoding="utf-8") as fh:
+            fh.write("void QSPI_IRQHandlern(void) {}\nint main(void) { LHL_IWDG_Stop(); while (1) {} }\n")
+        rc, report, _ = run_validator([main_a], inc=None, use_default_startup=False)
+        if report is not None and rc == 0 and "KEIL" in (report.get("startup") or ""):
+            print("PASS iar-sibling-no-misdetect: 单文件不受兄弟工程 .ewp 误判")
+        else:
+            failures.append(f"iar-sibling-no-misdetect: rc={rc} startup={report and report.get('startup')} findings={report and report.get('findings')}")
+            print("FAIL iar-sibling-no-misdetect")
+
+    # L6 跨文件定义排除
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        fa = os.path.join(td, "app_a.c")
+        fb = os.path.join(td, "app_b.c")
+        with open(fa, "w", encoding="utf-8") as fh:
+            fh.write("void MIO_AppHelper(void) {}\n")
+        with open(fb, "w", encoding="utf-8") as fh:
+            fh.write("void caller(void) { MIO_AppHelper(); }\n")
+        rc, rep, _ = run_validator([fa, fb])
+        hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+        if rc == 0 and "L6" not in hit:
+            print("PASS L6-cross-file-defined: 跨文件应用函数不误报 L6")
+        else:
+            failures.append(f"L6-cross-file-defined: rc={rc} hit={hit}")
+            print("FAIL L6-cross-file-defined")
+
+    # L2 排除 == 比较语境并支持跨函数开启 Filter
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        fa = os.path.join(td, "dac_cmp.c")
+        fb = os.path.join(td, "dac_helper.c")
+        with open(fa, "w", encoding="utf-8") as fh:
+            fh.write(
+                "int is_cur(int mode) { return mode == DAC_CURRENT_MODE; }\n"
+                "void dac_init_cur(void) { d.DAC_Mode = DAC_CURRENT_MODE; dac_enable_filter(&d); }\n"
+            )
+        with open(fb, "w", encoding="utf-8") as fh:
+            fh.write("void dac_enable_filter(void *p) { d.Filter = ENABLE; (void)p; }\n")
+        rc, rep, _ = run_validator([fa, fb])
+        hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+        if rc == 0 and "L2" not in hit:
+            print("PASS L2-cross-fn-and-cmp: 比较语境与跨函数 Filter 开启不误报 L2")
+        else:
+            failures.append(f"L2-cross-fn-and-cmp: rc={rc} hit={hit}")
+            print("FAIL L2-cross-fn-and-cmp")
+
+    # CLI 退出码 2 & --version 验证
     extra_checks += 1
     p_noarg = subprocess.run([sys.executable, "-B", VALIDATOR], capture_output=True, text=True, encoding="utf-8")
     p_badinc = subprocess.run([sys.executable, "-B", VALIDATOR, "--inc", "__no_such_inc_dir__", STARTUP],
                               capture_output=True, text=True, encoding="utf-8")
-    if p_noarg.returncode == 2 and p_badinc.returncode == 2:
-        print("PASS cli-exit2: 无参数与无效 --inc 均返回退出码 2")
+    p_ver = subprocess.run([sys.executable, "-B", VALIDATOR, "--version"],
+                           capture_output=True, text=True, encoding="utf-8")
+    if p_noarg.returncode == 2 and p_badinc.returncode == 2 and p_ver.returncode == 0 and "1.1.0" in p_ver.stdout:
+        print("PASS cli-exit2-and-version: 无参数/无效 --inc 返回 2 且 --version=1.1.0")
     else:
-        failures.append(f"cli-exit2: noarg={p_noarg.returncode}, badinc={p_badinc.returncode}")
-        print("FAIL cli-exit2")
+        failures.append(f"cli-exit2-and-version: noarg={p_noarg.returncode}, badinc={p_badinc.returncode}, ver={p_ver.stdout.strip()}")
+        print("FAIL cli-exit2-and-version")
 
-    # 合规正面样本
+    # 合规正面样本（--strict 下仍须 0 VIOLATION, 0 WARNING）
     extra_checks += 1
-    rc, report, err = run_validator([os.path.join(HERE, "compliant")])
+    rc, report, err = run_validator([os.path.join(HERE, "compliant")], extra=("--strict",))
     if report is None:
-        failures.append(f"compliant: 输出非 JSON {err}")
-        print("FAIL compliant: 输出非 JSON")
+        failures.append(f"compliant-strict: 输出非 JSON {err}")
+        print("FAIL compliant-strict: 输出非 JSON")
     else:
         viols = [f for f in report["findings"] if f["severity"] == "VIOLATION"]
         warns = sorted(f["rule"] for f in report["findings"] if f["severity"] == "WARNING")
         if not viols and warns == COMPLIANT_EXPECTED_WARNINGS and rc == 0:
-            print(f"PASS compliant: 0 VIOLATION, WARNING={warns}")
+            print(f"PASS compliant-strict: 0 VIOLATION, WARNING={warns}")
         else:
-            failures.append(f"compliant: rc={rc} viols={viols} warns={warns}")
-            print(f"FAIL compliant: rc={rc} VIOLATION={[f['rule'] for f in viols]} WARNING={warns}")
+            failures.append(f"compliant-strict: rc={rc} viols={viols} warns={warns}")
+            print(f"FAIL compliant-strict: rc={rc} VIOLATION={[f['rule'] for f in viols]} WARNING={warns}")
 
     # MANIFEST 冲突样本对
     extra_checks += 1

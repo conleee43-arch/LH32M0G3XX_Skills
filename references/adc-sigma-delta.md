@@ -81,6 +81,8 @@ LHL_ADC_StopBurnoutCurrent(ADC_ID_t ADCx);
 
 - **激励电流源（RM §12.3.1.5）**：路数 `EXC_CURRENT_SRC0 / SRC1 / DUAL`；档位 `IEXC_RANGE_t` 含 `0/50/100/.../500/600/700/800/900/1000 µA`（原样抄枚举）。
 - **输出通道白名单（`IEXC_CHANNEL_t`）**：LHL 头文件枚举仅允许 **`AIN2, AIN3, AIN4, AIN5, AIN7, AIN8, AIN10, AIN11`**（注：RM §12.3.1.5 文字提及 `AIN6`，但驱动枚举未包含 `AIN6`，以头文件实存枚举为准）。
+  - **复用互斥警告（`AIN10/FILTER/HART`）**：RM PreB §13.3.1/§13.3.2 图 26/27 明确 `AIN10` 与 DAC `FILTER/HART` 同脚复用；启用 DAC 滤波或 HART 环路通路时**禁止**对 `EXC_CURRENT_AIN10` 输出 IEXC（validator `L14` 拦截）。
+  - **封装引出差异警告（`AIN11` 等）**：白名单为驱动全系列枚举，具体型号封装（例如 LH32M0G314/QFN40 可能无 `AIN11` 引出）须按对应 Datasheet Pre.D 逐脚核实（validator `L14` 预警）。
 - **VBIAS 偏置（RM §12.3.1.6）**：偏压 `AVDD/2`，同时只能选一个模拟输入通道输出。
 - **烧毁电流**：`0 / 0.5 / 2 / 4 µA`（`BURNOUT_CURRENT_t`），按 ADC 分别开关。
 - **回流铁律（见 P-02）**：IEXC 电流回流片外经负载回 **AGND**，与 DAC 环路回流（`Loop-/LOOPN`）物理上不可混接。

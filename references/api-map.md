@@ -10,11 +10,11 @@
 |---|---|---|---|---|---|---|
 | `lh32m0g3x_rcc.h` | 时钟/复位 | §4 | S（混无前缀） | `LHL_RCC_ClockConfig`（返 Status）、`LHL_RCC_GetClocksFreq`、`LHL_RCC_CalibrateHSI`；无前缀：`RCC_AHB/APB1/APB2PeriphClockCmd`、`RCC_RTCCLKConfig/Cmd` | 4MHz / 16MHz 已验 | 勿用未实现的 `LHL_RCC_DeInit`、`RCC_BackupResetCmd` |
 | `lh32m0g3x_gpio.h` | GPIO/AF | §6 | S | `LHL_GPIO_Init/DeInit/SetPins/ResetPins/TogglePin/SetAFIO/SetCurrent/SetEXTILine` | 已验 | AF 宏 `GPIO<口>_<脚>_AF_<功能>` |
-| `lh32m0g3x_exti.h` | EXTI | §5.2 | S | `LHL_EXTI_Init/DeInit/GenerateSWI/GetPending/ClearPending` | MIO 例程已验 | |
-| `lh32m0g3x_adc.h` | 双路 Σ-Δ ADC/IEXC/基准 | §12 | S（Init 返 Status） | `LHL_ADC_Init`、`LHL_REF_Init`、序列器 Init、`LHL_ADC_PollForConversion`、`LHL_ADC_GetData/GetVoltage/GetTemperature`、IEXC 六函数 | 单端一档已上板；其余未验 | 禁用 `GetPending(..., ADC_IT_RDY)`（P-12） |
-| `lh32m0g3x_dac.h` | DAC（电压/4-20mA/PWM） | §13 | **混** | `LHL_DAC_Init`（返 Status 必查）、`LHL_DAC_Start/Stop/SetData/SetRange`（`void`） | 电压已验；4mA/HART 发送已上板 | 管脚监测可用 `LoopN_Div`+`ADC1` |
-| `lh32m0g3x_btim.h` | 基础定时器 BTIM | §14 | S | `LHL_BTIM_Base_Init/Start/Stop/ITConfig/GetPending/ClearPending/GetCycle/SetPeriod` | DAC-VOUT 已验 | 中断走 `TIM5_IRQn` |
-| `lh32m0g3x_timer.h` | TIM1/2/5/6 | §15 | S | `LHL_TIM_Init(TIMx, ...)`、`LHL_TIM_PWM_Init/SetDutyCycle`、`IC/OC` 等 | PWM-P05 已验 | 首参为 `TIM_TypeDef*` |
+| `lh32m0g3x_exti.h` | EXTI | §5.2 | S | `LHL_EXTI_Init/DeInit/GenerateSWI/GetPending/ClearPending` | 官方例程/源码复核 | |
+| `lh32m0g3x_adc.h` | 双路 Σ-Δ ADC/IEXC/基准 | §12 | S（Init 返 Status） | `LHL_ADC_Init`、`LHL_REF_Init`、序列器 Init、`LHL_ADC_PollForConversion`、`LHL_ADC_GetData/GetVoltage/GetTemperature`、IEXC 六函数 | 单端一档本板实测；其余未验 | 禁用 `GetPending(..., ADC_IT_RDY)`（P-12） |
+| `lh32m0g3x_dac.h` | DAC（电压/4-20mA/PWM） | §13 | **混** | `LHL_DAC_Init`（返 Status 必查）、`LHL_DAC_Start/Stop/SetData/SetRange`（`void`） | 电压：例程/源码复核；4mA/HART 发送测试码：本板实测 | 管脚监测可用 `LoopN_Div`+`ADC1` |
+| `lh32m0g3x_btim.h` | 基础定时器 BTIM | §14 | S | `LHL_BTIM_Base_Init/Start/Stop/ITConfig/GetPending/ClearPending/GetCycle/SetPeriod` | 官方例程/源码复核 | 中断走 `TIM5_IRQn` |
+| `lh32m0g3x_timer.h` | TIM1/2/5/6 | §15 | S | `LHL_TIM_Init(TIMx, ...)`、`LHL_TIM_PWM_Init/SetDutyCycle`、`IC/OC` 等 | 官方例程/源码复核 | 首参为 `TIM_TypeDef*` |
 | `lh32m0g3x_lptim.h` | LPTIM1/2 | §16 | S | `LHL_LPTIM_Init/Start/Stop/Reset/ITConfig/GetCounter/DeInit` | 未验 | `LHL_LPTIM_PWM_Init` 未实现（L10 拦截） |
 | `lh32m0g3x_iwdg.h` | 独立看门狗 | §17 | S | `LHL_IWDG_Start/Stop/Reload/Lock/Unlock/SetPrescaler/SetReload/Resume` | 停狗已验 | 上电默认使能（P-01） |
 | `lh32m0g3x_uart.h` | UART0/1 | §20 | S | `LHL_UART_Init/SetBaudrate/SendData/WriteData/Transmit/ReceiveData/ReadData/Receive/ITConfig/GetFlag/GetPending` | UART0/UART1 已验 | `LHL_UART_FlushData` 未实现（L10 拦截） |
@@ -28,10 +28,10 @@
 | `lh32m0g3x_rtc.h` | RTC | §18 | H | `LHL_RTC_Init/SetCounter/SetPrescaler/GetCounter/SetAlarm/ITConfig/GetPending/ClearPending`、`RTC_WaitForReadSync/WaitForWriteDone` | 未验 | 等待函数是 R7 典型检查面 |
 | `lh32m0g3x_power.h` | PMU/PVD | §3 | S | `LHL_PWR_SetPowerMode/EnterSleep`、`LHL_PVD_Init/GetFlag`、`PWR_BackupAccessCmd` | 未验 | 低功耗唤醒见 §3.3 |
 | `lh32m0g3x_mio.h` | MIO 灵活 IO | §22 | S | `LHL_MIO_Init/DeInit/Reset/TimerInit/ShifterInit/UARTInit/ITConfig/GetPending/GetFlag` 及 `static inline MIO_*` | TM1622B/MIO 已验 | 多项 `MIO_*` 仅声明未实现（见下表） |
-| `lh32m0g3x_xlink.h` | CROSSLINK | §10 | S | `LHL_XLINK_Init`、`LHL_XLINK_InvertSingal`（原文拼写 `Singal` 照抄） | MIO 例程已验 | 输入源/边沿/LU 大部走 L2/L3 直操（§10.4–10.6） |
+| `lh32m0g3x_xlink.h` | CROSSLINK | §10 | S | `LHL_XLINK_Init`、`LHL_XLINK_InvertSingal`（原文拼写 `Singal` 照抄） | 官方例程/源码复核 | 输入源/边沿/LU 大部走 L2/L3 直操（§10.4–10.6） |
 | `lh32m0g3x_mcal.h` | MACL 乘加 | §9 | S | `MACL_Reset`、`MACL_simula0a1/uimula0a1/sfmula0a1/ufmula0a1` | 未验 | 其余指令与非线性校准走 L2/L3 直操（§9.4–9.7） |
 | `lh32m0g3x_lhl_config.h` | 库配置/公共声明 | — | — | 预声明全部 IRQHandler；`LHL_IncTick/GetTick`、`LHL_RB_*` 环形缓冲、`LHL_Divide_Round`、`LHL_NRM_TIMEOUT` | 已验 | 与启动文件共同约束向量名 |
-| `sdk_mio_common.h` | MIO 公共定义 | §22 | — | MIO 公共宏与类型，以工程实读为准 | MIO 例程已验 | |
+| `sdk_mio_common.h` | MIO 公共定义 | §22 | — | MIO 公共宏与类型，以工程实读为准 | 官方例程/源码复核 | |
 
 **公共核心文件与未挂牌条目（不在上表 24 个头文件内）**：
 - `lh32m0xx_lhl.h` 与 `lh32m0g3x_lhl.c`：包含封装选择宏（`QFN48_PKG`/`QFN40_PKG`/`QFN32_PKG`）、`LHL_UART_PRINTF`（开启后由 `lhl.c` 提供 `fputc`/`fgetc`）、时钟宏 `SYS_VALUE/HSI_VALUE`，以及 `LHL_Delay_uS`、`LHL_Delay`、`LHL_SysTick_Init`、`LHL_IncTick/GetTick`、`LHL_RB_*`、`LHL_Divide_Round`。使用这些通用函数时 MANIFEST `depends` 须列 `lh32m0g3x_lhl.c`。

@@ -16,7 +16,8 @@ description: 当需要为苏州领慧立芯（Legend Semi）LH32M0G3XX 系列 Co
 
 ## 能力边界（先说清，不许越界承诺）
 
-- **已验证**（有实测/上板依据）：时钟配置（4 MHz / 16 MHz）、GPIO、UART0/UART1 printf、TIM1 PWM（P0.5）、DAC 电压模式、TM1622B 显示（MIO）、IWDG 停狗；DAC 电流模式 4mA 恒流点（码值 10923）与 HART FSK 发送测试通路（仅验发送测试码，协议帧与接收未验）；ADC 单端采集一档（AIN8 对 AVSS、50SPS、PGA=1、单极性、内部 2.048V 基准 `ADC_REF_REFP_to_AVSS`，零点/1.000V 精度待回填）。
+- **已上板实测**（有本板实测记录）：时钟配置（4 MHz / 16 MHz）、GPIO、UART0/UART1 printf、TM1622B 显示（MIO）、IWDG 停狗；DAC 电流模式 4mA 恒流点（码值 10923）与 HART FSK 发送测试通路（仅验发送测试码，协议帧与接收未验）；ADC 单端采集一档（AIN8 对 AVSS、50SPS、PGA=1、单极性、内部 2.048V 基准 `ADC_REF_REFP_to_AVSS`，零点/1.000V 精度待回填）。
+- **仅官方例程/源码复核**（无本仓库独立上板记录）：TIM1 PWM（P0.5）、DAC 电压模式（`DAC_VOUT` 例程）、BTIM、EXTI、CROSSLINK。交付时须按“例程/源码复核，未在本板实测”标注。
 - **未验证**（API/手册存在但无专项例程或未上板）：ADC 差分/双路同步/序列器/校准/比较器/温度传感器、IEXC、DAC 电流模式 4mA 以外量程点、DAC 管脚监测（`LoopN_Div = ENABLE` 配合 `ADC1` 的 `LOOPP/LOOPN`、`DACP/DACN` 通道）、DAC PWM 模式、HART 接收与协议层、DMA/DMAMUX、SPI/I2C/RTC/低功耗等其余外设。用到时必须先声明“未验证配方”并在交付时复标。
 - **寄存器直操区**（无 LHL API 或覆盖残缺）：OWI（无驱动/手册未独立成章）、MACL 大部（§9）、CROSSLINK 大部（§10）、DAC 上下限钳位 `CLAMPH/CLAMPL` 与 OWI 码 `AOUT_REG0/1`（§13.4）、ADC 比较器阈值（§12.3.1.8/§12.4）、ADC Offset/Gain 校准流程（§12.3.2.6.2）、AFE 细位（§12.4）、DMAMUX 细模式（§8.5.1–8.5.3）、SPI CRC（§19.3.6）、QSPI（无驱动/手册未载）。
 - **SDK 实测陷阱**：`Drivers/` 存在 14 个“头文件已声明但 `.c` 未实现”符号（如 `LHL_UART_FlushData`、`LHL_RCC_DeInit` 等，由 validator `L10` 拦截）及 `LHL_ADC_GetPending(ADCx, ADC_IT_RDY)` 恒返回 `SET` 缺陷（见 [known-pitfalls.md](references/known-pitfalls.md) P-11/P-12）。PreB 为预发布版手册，量产结论须提醒向代理商索取正式版复核。
@@ -63,7 +64,7 @@ description: 当需要为苏州领慧立芯（Legend Semi）LH32M0G3XX 系列 Co
 ## 硬约束清单（不可协商）
 
 1. **main 首行处理 IWDG**：上电默认使能约 20s 复位（RM §17.3.1），首句 `LHL_IWDG_Stop()` 或正式 Start＋主循环喂狗。
-2. **引脚表先于代码输出**：先表后码，单独核对 `pin23`（`AIN9`/`FB`）与 `pin17`（DAC/`OWI1`）复用冲突。
+2. **引脚分配表先行**：先表后码，单独核对 `AIN9/FB`（QFN40 pin23）、`DAC/OWI1`（QFN40 pin17）与 `AIN10/FILTER/HART`（QFN40 pin24）复用冲突（其它封装以对应 Datasheet 为准）。
 3. **寄存器与魔数必引章节**：标明 `RM PreB §x.x.x`，手册未载写“手册未载”并停报。
 4. **API 与返回值以实读为准**：第 0.5 步未实读函数禁入代码，必查返回值入口禁裸调。
 5. **未验证范围显式声明**：不提前升格未验证配方。
@@ -90,12 +91,12 @@ description: 当需要为苏州领慧立芯（Legend Semi）LH32M0G3XX 系列 Co
 ```c
 /* === LH32 MANIFEST ===
 module: hart_loop_out
-track: lhl-api            // lhl-api | lhl-api+reg | reg-direct
+track: lhl-api+reg        // lhl-api | lhl-api+reg | reg-direct
 mcu: LH32M0G314
 manual: RM PreB §13.3.2
-pins: P1.4 (TM1622_DATA, GPIO_OUT), FILTER (DAC pin24, ANALOG), FB (DAC pin23, ANALOG)
+pins: P1.4 (TM1622_DATA, GPIO_OUT), DAC_OUT (VDAC/OWI1, QFN40 pin17, ANALOG), FILTER (AIN10/FILTER/HART, QFN40 pin24, ANALOG), FB (AIN9/FB, QFN40 pin23, ANALOG), LOOPN (Loop-, ANALOG)
 vectors: (none)
-clocks: RCC_APB1Periph_DAC
+clocks: RCC_APB2ENR_AFEEN_Msk, RCC_APB1ENR_DACEN_Msk (LHL_DAC_Init 内开启)
 regdirect: DAC CLAMPH (§13.4)
 depends: lh32m0g3x_dac.c, lh32m0g3x_adc.c, lh32m0g3x_lhl.c
 === END MANIFEST === */
