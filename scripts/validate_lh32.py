@@ -1,0 +1,1107 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""LH32M0G3XX 跨平台纪律 validator（纯标准库 Python 3）。
+
+单脚本闭环：向量名、ISR 纪律、等待超时、UTF-8 无 BOM（R16）、MANIFEST 冲突、
+IWDG/DAC/IEXC 模式约束、API 编造拦截（L6）、动态 UNIMPL 拦截（L10）、
+STM32 符号污染（L11）与已知 SDK 缺陷预警（L12）。
+
+L6 白名单运行时从目标工程 Drivers/LHL/LH32M0G3x/inc/*.h 解析；
+R10 豁免名单与 L10 UNIMPL 名单运行时从 inc 同级 lib/*.c 解析。
+退出码：0=无 VIOLATION，1=有 VIOLATION，2=用法/IO 错误。
+"""
+import argparse
+import json
+import os
+import re
+import sys
+
+# ---------------------------------------------------------------- 常量配置
+# DCD 具名向量条目少于此阈值时，判定为非 KEIL DCD 格式，回退 IAR EXPORT 语法解析
+IAR_VECTOR_FALLBACK_MIN = 10
+# 向上回溯查找 Device/、Drivers/ 目录的最大祖先层级
+ANCESTOR_SEARCH_MAX_DEPTH = 8
+# main() 入口处理 IWDG 的前段代码窗口比例（前 1/3）
+MAIN_IWDG_HEAD_DIVISOR = 3
+# 函数定义前允许回溯匹配 REG-DIRECT: 注释的最大行数
+REG_DIRECT_LOOKBACK_LINES = 3
+
+VALID_IEXC_CHANNELS = {
+    "EXC_CURRENT_AIN2",
+    "EXC_CURRENT_AIN3",
+    "EXC_CURRENT_AIN4",
+    "EXC_CURRENT_AIN5",
+    "EXC_CURRENT_AIN7",
+    "EXC_CURRENT_AIN8",
+    "EXC_CURRENT_AIN10",
+    "EXC_CURRENT_AIN11",
+}
+
+# ---------------------------------------------------------------- 规则映射
+# rule_id -> (默认严重级, 一句话说明)；L5 在 --strict 时升 VIOLATION。
+RULES = {
+    "R1":  ("VIOLATION", "ISR 名不在 startup 向量表内（写了也永远不会被调用）"),
+    "R2":  ("VIOLATION", "同一向量多份定义"),
+    "R3":  ("VIOLATION", "ISR 访问的全局量未声明 volatile"),
+    "R5":  ("VIOLATION", "ISR 内禁用延时/printf 族"),
+    "R6":  ("WARNING",   "ISR 内 while 轮询"),
+    "R7":  ("WARNING",   "硬件等待循环未见超时"),
+    "R8":  ("VIOLATION", "禁用 malloc/free"),
+    "R9":  ("WARNING",   "NVIC_SetPriority 散落在非 main/系统初始化文件"),
+    "R10": ("WARNING",   "LHL_*_Init 前同函数内未见 RCC 时钟使能"
+                          "（库内自开时钟的 Init 豁免，运行时解析 lib/*.c）"),
+    "R11": ("WARNING",   "用了 printf 但未见 fputc/__io_putchar/LHL_UART_PRINTF"),
+    "R13": ("VIOLATION", "引脚越界（端口仅 P0-P2、脚号 0-15）"),
+    "R14": ("VIOLATION", "MANIFEST pins 跨文件冲突"),
+    "R15": ("VIOLATION", "MANIFEST vectors 跨文件重复"),
+    "R16": ("VIOLATION", "文件必须为 UTF-8 无 BOM 编码（硬约束 9）"),
+    "R99": ("VIOLATION", "文件不存在/不可读"),
+    "L1":  ("VIOLATION", "main 前 1/3 未处理 IWDG（上电默认使能，约 20s 复位，RM §17.3.1）"),
+    "L2":  ("VIOLATION", "DAC 电流模式所在函数未见 .Filter = ENABLE 或 FILTER_EN（RM §13.3.2）"),
+    "L3":  ("WARNING",   "DAC 电压模式：申报 FB(pin23) 短接 pin17、AIN9 不可作 ADC 输入（RM §13.3.1）"),
+    "L4":  ("WARNING",   "IEXC 与 DAC 电流模式共现：申报回流分离（IEXC 回 AGND / DAC 回 Loop-/LOOPN）"),
+    "L5":  ("WARNING",   "寄存器直操所在函数未见 REG-DIRECT: 注释（含 § 章节号）"),
+    "L6":  ("VIOLATION", "调用名不在工程 inc/*.h 声明名单内，按无 API 处理（禁止半猜 API）"),
+    "L7":  ("WARNING",   "DAC 电压模式下 5V 绝对档：申报 AVDD>5.02V（RM §13.3.1；纯电流模式不报）"),
+    "L8":  ("VIOLATION", "QSPI 向量拼写与所用 startup 不一致"),
+    "L9":  ("WARNING",   "应用文件定义 SysTick_Handler，与 LHL tick 冲突风险"),
+    "L10": ("VIOLATION", "调用了头文件已声明但 lib/*.c 未实现的 SDK 符号（链接必报错，见 P-11）"),
+    "L11": ("VIOLATION", "检测到 STM32 风格符号污染（HAL_*/GPIOA-G 等），勿跨芯片套用"),
+    "L12": ("WARNING",   "调用 LHL_ADC_GetPending(..., ADC_IT_RDY) 存在 SDK 缺陷（恒返回 SET，见 P-12）"),
+    "L13": ("VIOLATION", "同文件 DAC_VOLTAGE_MODE 与 AIN9 共现（P-03 硬件互斥，pin23 已作 FB 短接）"),
+    "L14": ("VIOLATION", "IEXC 输出通道不在白名单 AIN2/3/4/5/7/8/10/11 内（RM/adc.h）"),
+}
+
+SKIP_DIRS = {"Drivers", "Device", "CMSIS", ".git", "Objects", "Listings"}
+CORE_HANDLERS = {"Reset_Handler", "NMI_Handler", "HardFault_Handler",
+                 "SVC_Handler", "PendSV_Handler", "SysTick_Handler"}
+KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof", "do", "else",
+            "case", "catch"}
+PRINTF_FAMILY = ["printf", "sprintf", "snprintf", "vsprintf", "vsnprintf",
+                 "vprintf", "fprintf"]
+CLOCK_CMD_RE = re.compile(
+    r"\bRCC_(?:AHB|APB1|APB2)PeriphClockCmd\s*\(")
+INIT_CALL_RE = re.compile(r"\b(LHL_[A-Za-z0-9_]*Init)\s*\(")
+API_CALL_RE = re.compile(r"\b((?:LHL|MACL|MIO)_[A-Za-z0-9_]+)\s*\(")
+SDK_CALL_RE = re.compile(r"\b((?:LHL|RCC|RTC|PWR|MACL|MIO)_[A-Za-z0-9_]+)\s*\(")
+REG_DIRECT_ASSIGN_RE = re.compile(
+    r"\bp[A-Z][A-Za-z0-9_]*\s*->\s*[A-Za-z_][A-Za-z0-9_]*\s*"
+    r"(?:\|=|&=|\^=|\+=|-=|=(?!=))")
+PIN_IN_COMMENT_RE = re.compile(r"\bP(\d+)\.(\d+)\b")
+GPIO_PIN_RE = re.compile(r"\bGPIO_PIN_(\d+)\b")
+ANALOG_PIN_RE = re.compile(r"\b(AIN\d+|FILTER|FB|LOOPN)\b")
+STM32_POLLUTION_RE = re.compile(
+    r"\b(?:HAL_[A-Z][A-Za-z0-9_]*|GPIO[A-G]|RCC_APB[12]Periph_GPIO[A-G])\b")
+
+
+class Finding:
+    def __init__(self, rule, path, line, message, severity=None):
+        self.rule = rule
+        self.severity = severity or RULES[rule][0]
+        self.path = path
+        self.line = line
+        self.message = message
+
+    def as_dict(self):
+        return {"rule": self.rule, "severity": self.severity,
+                "file": self.path, "line": self.line,
+                "message": self.message}
+
+
+# ---------------------------------------------------------------- 文本处理
+def neutralize(text):
+    """去注释/字符串/字符字面量，保行号与列位置；返回 (代码, 注释列表)。"""
+    out = []
+    comments = []
+    i, n = 0, len(text)
+    line = 1
+    state = "code"          # code | block | line | str | char
+    cstart_line = 1
+    cbuf = []
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if state == "code":
+            if ch == "/" and nxt == "*":
+                state, cstart_line, cbuf = "block", line, []
+                out.append("  "); i += 2; continue
+            if ch == "/" and nxt == "/":
+                state, cstart_line, cbuf = "line", line, []
+                out.append("  "); i += 2; continue
+            if ch == '"':
+                state = "str"; out.append(" "); i += 1; continue
+            if ch == "'":
+                state = "char"; out.append(" "); i += 1; continue
+            out.append(ch)
+            if ch == "\n":
+                line += 1
+            i += 1; continue
+        if state == "block":
+            if ch == "*" and nxt == "/":
+                comments.append((cstart_line, line, "".join(cbuf)))
+                state = "code"; out.append("  "); i += 2; continue
+            cbuf.append(ch)
+            if ch == "\n":
+                out.append("\n"); line += 1
+            else:
+                out.append(" ")
+            i += 1; continue
+        if state == "line":
+            if ch == "\n":
+                comments.append((cstart_line, line, "".join(cbuf)))
+                state = "code"; out.append("\n"); line += 1; i += 1; continue
+            cbuf.append(ch); out.append(" "); i += 1; continue
+        if state in ("str", "char"):
+            quote = '"' if state == "str" else "'"
+            if ch == "\\" and i + 1 < n:
+                out.append("  " if text[i + 1] != "\n" else " \n")
+                if text[i + 1] == "\n":
+                    line += 1
+                i += 2; continue
+            if ch == quote:
+                state = "code"; out.append(" "); i += 1; continue
+            if ch == "\n":
+                state = "code"; out.append("\n"); line += 1; i += 1; continue
+            out.append(" "); i += 1; continue
+    if state in ("block", "line"):
+        comments.append((cstart_line, line, "".join(cbuf)))
+    return "".join(out), comments
+
+
+def blank_if0(code):
+    """把字面量 #if 0 ... #else/#endif 区块抹掉（保行号）。"""
+    lines = code.split("\n")
+    stack = []
+    for idx, ln in enumerate(lines):
+        s = ln.strip()
+        if re.match(r"#\s*if\s+0\s*$", s):
+            stack.append(True); lines[idx] = ""; continue
+        if re.match(r"#\s*(if|ifdef|ifndef)\b", s):
+            stack.append(stack[-1] if stack else False); continue
+        if re.match(r"#\s*(else|elif)\b", s):
+            if stack:
+                parent_dead = stack[-2] if len(stack) > 1 else False
+                stack[-1] = parent_dead
+            continue
+        if re.match(r"#\s*endif\b", s):
+            if stack:
+                stack.pop()
+            continue
+        if stack and stack[-1]:
+            lines[idx] = ""
+    return "\n".join(lines)
+
+
+def line_of(text, offset):
+    return text.count("\n", 0, offset) + 1
+
+
+def match_delim(text, start, open_ch, close_ch):
+    """text[start] 须为 open_ch，返回配对 close_ch 的下标，找不到返回 -1。"""
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == open_ch:
+            depth += 1
+        elif text[i] == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def is_member_access(text, pos):
+    """判断 text[pos] 标识符前是否为成员访问运算符 '.' 或 '->'（容忍空白）。"""
+    before = text[:pos].rstrip()
+    return before.endswith(".") or before.endswith("->")
+
+
+# ---------------------------------------------------------------- 函数提取
+class Func:
+    def __init__(self, name, name_off, body_start, body_end, code):
+        self.name = name
+        self.name_off = name_off
+        self.body_start = body_start
+        self.body_end = body_end
+        self.line = line_of(code, name_off)
+        self.body = code[body_start:body_end + 1]
+
+
+def extract_functions(code):
+    """花括号配对提取函数定义（原型以 ; 结尾，不算定义）。"""
+    funcs = []
+    for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", code):
+        name = m.group(1)
+        if name in KEYWORDS:
+            continue
+        paren = code.index("(", m.start())
+        close = match_delim(code, paren, "(", ")")
+        if close < 0:
+            continue
+        j = close + 1
+        while j < len(code) and code[j] in " \t\r\n":
+            j += 1
+        if j >= len(code) or code[j] != "{":
+            continue
+        if is_member_access(code, m.start()):
+            continue
+        end = match_delim(code, j, "{", "}")
+        if end < 0:
+            continue
+        funcs.append(Func(name, m.start(), j, end, code))
+    funcs.sort(key=lambda f: f.body_start)
+    kept = []
+    for f in funcs:
+        if any(k.body_start < f.name_off < k.body_end for k in kept):
+            continue
+        kept.append(f)
+    return kept
+
+
+def is_isr_name(name):
+    return (name.endswith("_IRQHandler") or name.endswith("_IRQHandlern")
+            or name in CORE_HANDLERS)
+
+
+# ---------------------------------------------------------------- 全局变量
+def extract_globals(code, funcs):
+    """提取文件作用域变量声明：{name: {'volatile':bool,'const':bool}}。"""
+    chars = list(code)
+    for f in funcs:
+        for i in range(f.name_off, f.body_end + 1):
+            if chars[i] != "\n":
+                chars[i] = " "
+    text = "".join(chars)
+    text = re.sub(r"(?m)^[ \t]*#.*$", "", text)
+    globals_ = {}
+    depth = 0
+    stmt_start = 0
+    stmts = []
+    for i, ch in enumerate(text):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth = max(0, depth - 1)
+        elif ch == ";" and depth == 0:
+            stmts.append(text[stmt_start:i])
+            stmt_start = i + 1
+    for stmt in stmts:
+        s = stmt.strip()
+        if not s or s.startswith("typedef"):
+            continue
+        if "{" in s or "}" in s:
+            continue
+        volatile = bool(re.search(r"\bvolatile\b", s))
+        const = bool(re.search(r"\bconst\b", s))
+        decl = s.split("=", 1)[0]
+        if "(" in decl:
+            continue
+        parts = decl.split(",")
+        for k, part in enumerate(parts):
+            part = re.sub(r"\[[^\]]*\]", " ", part)
+            idents = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", part)
+            if not idents:
+                continue
+            if k == 0 and len(idents) < 2:
+                continue
+            name = idents[-1]
+            if name in ("struct", "enum", "union"):
+                continue
+            prev = globals_.get(name)
+            if prev is None:
+                globals_[name] = {"volatile": volatile, "const": const}
+            else:
+                prev["volatile"] = prev["volatile"] or volatile
+                prev["const"] = prev["const"] and const
+    return globals_
+
+
+def local_names(func, code):
+    """ISR 内局部变量/形参名（遮蔽全局时 R3 不报）。粗粒度提取。"""
+    names = set()
+    paren = code.index("(", func.name_off)
+    close = match_delim(code, paren, "(", ")")
+    if close > 0:
+        for part in code[paren + 1:close].split(","):
+            idents = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", part)
+            if len(idents) >= 2:
+                names.add(idents[-1])
+    for m in re.finditer(
+            r"(?:^|[;{}])\s*(?:static\s+|const\s+|volatile\s+|register\s+)*"
+            r"(?:unsigned\s+|signed\s+)?"
+            r"(?:void|char|short|int|long|float|double|uint8_t|uint16_t|"
+            r"uint32_t|int8_t|int16_t|int32_t|size_t|FunctionalState|"
+            r"FlagStatus|ITStatus|ErrorStatus|[A-Za-z_][A-Za-z0-9_]*_t|"
+            r"[A-Za-z_][A-Za-z0-9_]*TypeDef)\s+\*?\s*"
+            r"([A-Za-z_][A-Za-z0-9_]*)", func.body):
+        names.add(m.group(1))
+    return names
+
+
+# ---------------------------------------------------------------- MANIFEST
+def parse_manifests(raw_text):
+    """解析 /* === LH32 MANIFEST === ... === END MANIFEST === */ 块。"""
+    manifests = []
+    for m in re.finditer(r"LH32 MANIFEST ===(.*?)=== END MANIFEST",
+                         raw_text, re.S):
+        block = m.group(1)
+        base_line = raw_text.count("\n", 0, m.start()) + 1
+        entry = {"pins": [], "vectors": [], "line": base_line}
+        for off, ln in enumerate(block.split("\n")):
+            s = ln.strip().lstrip("*").strip()
+            if s.startswith("pins:"):
+                rest = s[len("pins:"):]
+                for pm in PIN_IN_COMMENT_RE.finditer(rest):
+                    entry["pins"].append(
+                        (f"P{pm.group(1)}.{pm.group(2)}", base_line + off))
+                for am in ANALOG_PIN_RE.finditer(rest):
+                    entry["pins"].append((am.group(1), base_line + off))
+            elif s.startswith("vectors:"):
+                rest = s[len("vectors:"):]
+                if "(none)" in rest:
+                    continue
+                for vm in re.finditer(
+                        r"\b([A-Za-z_][A-Za-z0-9_]*_IRQHandlern?|"
+                        r"SysTick_Handler)\b", rest):
+                    entry["vectors"].append((vm.group(1), base_line + off))
+        manifests.append(entry)
+    return manifests
+
+
+# ---------------------------------------------------------------- 启动文件与工程扫描
+def parse_startup(path):
+    """运行时解析 startup 向量表：DCD 行的具名条目（去 0 与栈顶）。"""
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    vectors = []
+    for m in re.finditer(r"(?m)^\s*DCD\s+([A-Za-z_][A-Za-z0-9_]*)", text):
+        name = m.group(1)
+        if name in ("__initial_sp",):
+            continue
+        if name not in vectors:
+            vectors.append(name)
+    if len(vectors) < IAR_VECTOR_FALLBACK_MIN:
+        for m in re.finditer(
+                r"EXPORT\s+([A-Za-z_][A-Za-z0-9_]*_Handlern?)\b", text):
+            if m.group(1) not in vectors:
+                vectors.append(m.group(1))
+    return vectors
+
+
+def detect_iar_preference(inputs):
+    """检测输入工程是否含 IAR .ewp 而无 KEIL .uvprojx，避免并存启动文件误判。"""
+    has_ewp = False
+    has_uvprojx = False
+    for p in inputs:
+        search_roots = []
+        if os.path.isdir(p):
+            search_roots.append(p)
+        else:
+            d = os.path.dirname(os.path.abspath(p))
+            search_roots.extend([d, os.path.dirname(d)])
+        for root_dir in search_roots:
+            if not root_dir or not os.path.isdir(root_dir):
+                continue
+            for _r, dirs, files in os.walk(root_dir):
+                dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
+                for fn in files:
+                    low = fn.lower()
+                    if low.endswith(".ewp"):
+                        has_ewp = True
+                    elif low.endswith((".uvprojx", ".uvproj")):
+                        has_uvprojx = True
+    return has_ewp and not has_uvprojx
+
+
+def find_startup(inputs):
+    """在输入路径内/祖先目录找 startup_lh32m0g3x.s，结合工程类型优先 KEIL 或 IAR。"""
+    prefer_iar = detect_iar_preference(inputs)
+    candidates = []
+    for p in inputs:
+        base = p if os.path.isdir(p) else os.path.dirname(os.path.abspath(p))
+        if os.path.isdir(p):
+            for root, dirs, files in os.walk(p):
+                dirs[:] = [d for d in dirs if d not in (".git",)]
+                if "startup_lh32m0g3x.s" in files:
+                    candidates.append(os.path.join(root,
+                                                   "startup_lh32m0g3x.s"))
+        cur = os.path.abspath(base)
+        for _ in range(ANCESTOR_SEARCH_MAX_DEPTH):
+            for sub in ("Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s",
+                        "Device/LH32M0G3x/IAR/startup_lh32m0g3x.s"):
+                cand = os.path.join(cur, sub)
+                if os.path.isfile(cand):
+                    candidates.append(cand)
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
+    if not candidates:
+        return None
+    if prefer_iar:
+        candidates = sorted(set(candidates),
+                            key=lambda c: (0 if "IAR" in c.upper() else 1, c))
+    else:
+        candidates = sorted(set(candidates),
+                            key=lambda c: (0 if "KEIL" in c.upper() else 1, c))
+    return candidates[0]
+
+
+def find_inc_dir(inputs):
+    """找目标工程 Drivers/LHL/LH32M0G3x/inc（或兼容根目录 Drivers/inc）。"""
+    rel_paths = [
+        os.path.join("Drivers", "LHL", "LH32M0G3x", "inc"),
+        os.path.join("Drivers", "inc"),
+    ]
+    for p in inputs:
+        base = p if os.path.isdir(p) else os.path.dirname(os.path.abspath(p))
+        if os.path.isdir(p):
+            for rel in rel_paths:
+                cand = os.path.join(p, rel)
+                if os.path.isdir(cand):
+                    return cand
+        cur = os.path.abspath(base)
+        for _ in range(ANCESTOR_SEARCH_MAX_DEPTH):
+            for rel in rel_paths:
+                cand = os.path.join(cur, rel)
+                if os.path.isdir(cand):
+                    return cand
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
+    return None
+
+
+def iter_dir_files(directory, ext, notes, label):
+    """安全遍历目录下指定后缀文件；遇到权限或读取异常记录到 notes。"""
+    try:
+        entries = sorted(os.listdir(directory))
+    except OSError as exc:
+        notes.append(f"警告：{label} 目录读取失败（{directory}）：{exc}")
+        return
+    for fn in entries:
+        if not fn.endswith(ext):
+            continue
+        path = os.path.join(directory, fn)
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                yield fn, fh.read()
+        except OSError as exc:
+            notes.append(f"警告：{label} 文件读取失败（{path}）：{exc}")
+
+
+def build_api_allowlist(inc_dir, notes):
+    """从 inc/*.h 解析合法声明名单（LHL_/MACL_/MIO_ 前缀）。"""
+    names = set()
+    for _fn, raw in iter_dir_files(inc_dir, ".h", notes, "L6 inc"):
+        code, _ = neutralize(raw)
+        code = blank_if0(code)
+        for m in re.finditer(r"#\s*define\s+((?:LHL|MACL|MIO)_[A-Za-z0-9_]+)",
+                             code):
+            names.add(m.group(1))
+        for m in API_CALL_RE.finditer(code):
+            stmt_start = max(code.rfind(";", 0, m.start()),
+                             code.rfind("{", 0, m.start()),
+                             code.rfind("}", 0, m.start())) + 1
+            prefix = code[stmt_start:m.start()]
+            prefix = re.sub(r"(?m)^[ \t]*#.*$", "", prefix)
+            if re.search(r"[A-Za-z_][A-Za-z0-9_]*\s+\*?\s*$", prefix) or \
+               re.search(r"\b(?:void|uint8_t|uint16_t|uint32_t|int|char|"
+                         r"float|double|long|short|unsigned|signed|"
+                         r"FlagStatus|ITStatus|ErrorStatus|FunctionalState|"
+                         r"LHL_StatusTypeDef)\b", prefix):
+                names.add(m.group(1))
+    return names
+
+
+def body_enables_clock(body):
+    """函数体内是否有 RCC_*PeriphClockCmd(..., ENABLE) 调用。"""
+    for m in CLOCK_CMD_RE.finditer(body):
+        paren = body.index("(", m.start())
+        close = match_delim(body, paren, "(", ")")
+        if close < 0:
+            continue
+        if re.search(r"\bENABLE\b", body[paren + 1:close]):
+            return True
+    return False
+
+
+def build_clock_exempt_inits(lib_dir, notes):
+    """从 inc 同级 lib/*.c 解析库内自开时钟的 LHL_*Init 名单（R10 豁免）。"""
+    names = set()
+    for _fn, raw in iter_dir_files(lib_dir, ".c", notes, "R10 lib"):
+        code, _ = neutralize(raw)
+        code = blank_if0(code)
+        for f in extract_functions(code):
+            if not (f.name.startswith("LHL_") and f.name.endswith("Init")):
+                continue
+            if f.name.endswith("DeInit"):
+                continue
+            if body_enables_clock(f.body):
+                names.add(f.name)
+    return names
+
+
+def build_unimpl_apis(inc_dir, lib_dir, notes):
+    """对比 inc/*.h 函数原型与 lib/*.c/内联实现，生成声明未实现名单（L10）。"""
+    declared = set()
+    defined = set()
+    decl_re = re.compile(
+        r"\b((?:LHL|RCC|RTC|PWR|MACL|MIO)_[A-Za-z0-9_]+)\s*\([^;{}]*\)\s*;")
+
+    for _fn, raw in iter_dir_files(inc_dir, ".h", notes, "L10 inc"):
+        code, _ = neutralize(raw)
+        code = blank_if0(code)
+        # 收集头文件内 static inline 定义
+        for f in extract_functions(code):
+            defined.add(f.name)
+        # 去掉预处理宏行再匹配函数声明原型
+        no_pp = re.sub(r"(?m)^[ \t]*#.*$", "", code)
+        for m in decl_re.finditer(no_pp):
+            name = m.group(1)
+            if name.endswith(("_IRQHandler", "_IRQHandlern")):
+                continue
+            stmt_start = max(no_pp.rfind(";", 0, m.start()),
+                             no_pp.rfind("{", 0, m.start()),
+                             no_pp.rfind("}", 0, m.start())) + 1
+            prefix = no_pp[stmt_start:m.start()]
+            if "typedef" in prefix or "=" in prefix or "(" in prefix:
+                continue
+            if re.search(r"[A-Za-z_][A-Za-z0-9_]*\s*\*?\s*$", prefix):
+                declared.add(name)
+
+    for _fn, raw in iter_dir_files(lib_dir, ".c", notes, "L10 lib"):
+        code, _ = neutralize(raw)
+        code = blank_if0(code)
+        for f in extract_functions(code):
+            defined.add(f.name)
+
+    return declared - defined
+
+
+# ---------------------------------------------------------------- 文件收集
+def collect_files(inputs, findings):
+    files = []
+    for p in inputs:
+        if os.path.isfile(p):
+            files.append(p)
+        elif os.path.isdir(p):
+            for root, dirs, fns in os.walk(p):
+                dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+                for fn in sorted(fns):
+                    if fn.endswith((".c", ".h")):
+                        files.append(os.path.join(root, fn))
+        else:
+            findings.append(Finding("R99", p, 0, "路径不存在或不可读"))
+    seen, out = set(), []
+    for f in files:
+        rp = os.path.realpath(f)
+        if rp not in seen:
+            seen.add(rp)
+            out.append(f)
+    return out
+
+
+class SourceFile:
+    def __init__(self, path):
+        self.path = path
+        with open(path, "rb") as fh:
+            raw_bytes = fh.read()
+        self.has_bom = raw_bytes.startswith(b"\xef\xbb\xbf")
+        self.invalid_utf8 = False
+        try:
+            text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            self.invalid_utf8 = True
+            text = raw_bytes.decode("utf-8", errors="replace")
+        if self.has_bom:
+            text = text.lstrip("\ufeff")
+        self.raw = text
+        code, self.comments = neutralize(self.raw)
+        self.code = blank_if0(code)
+        self.funcs = extract_functions(self.code)
+        self.globals = extract_globals(self.code, self.funcs)
+        self.manifests = parse_manifests(self.raw)
+
+    def line(self, offset):
+        return line_of(self.code, offset)
+
+
+# ---------------------------------------------------------------- 各规则
+def check_file(sf, ctx, findings):
+    code, path = sf.code, sf.path
+    isrs = [f for f in sf.funcs if is_isr_name(f.name)]
+
+    # R16：UTF-8 无 BOM
+    if sf.has_bom:
+        findings.append(Finding(
+            "R16", path, 1, "文件包含 UTF-8 BOM 签名，须保存为 UTF-8 无 BOM（硬约束 9）"))
+    elif sf.invalid_utf8:
+        findings.append(Finding(
+            "R16", path, 1, "文件非合法 UTF-8 编码，须保存为 UTF-8 无 BOM（硬约束 9）"))
+
+    # R1 / L8 / L9：ISR 定义名
+    for f in isrs:
+        if f.name in ("QSPI_IRQHandler", "QSPI_IRQHandlern"):
+            if ctx["qspi_name"] and f.name != ctx["qspi_name"]:
+                findings.append(Finding(
+                    "L8", path, f.line,
+                    f"QSPI 向量拼写 {f.name} 与所用 startup 的 "
+                    f"{ctx['qspi_name']} 不一致，照抄启动文件不要“纠正”"))
+        elif ctx["vectors"] is not None and f.name not in ctx["vectors"]:
+            findings.append(Finding(
+                "R1", path, f.line,
+                f"{f.name} 不在 startup 向量表内，不会被硬件调用"))
+        if f.name == "SysTick_Handler" and \
+                not re.search(r"\bLHL_IncTick\s*\(", f.body):
+            findings.append(Finding(
+                "L9", path, f.line,
+                "应用文件定义 SysTick_Handler 且未见 LHL_IncTick："
+                "确认与 LHL tick 不冲突，勿自占节拍"))
+
+    # R3 / R5 / R6：ISR 体内纪律
+    for f in isrs:
+        locals_ = local_names(f, code)
+        for gname, ginfo in sorted(ctx["globals"].items()):
+            if ginfo["volatile"] or ginfo["const"] or gname in locals_:
+                continue
+            for m in re.finditer(r"\b" + re.escape(gname) + r"\b", f.body):
+                if is_member_access(f.body, m.start()):
+                    continue
+                findings.append(Finding(
+                    "R3", path, sf.line(f.body_start + m.start()),
+                    f"ISR {f.name} 访问全局量 {gname}，其声明未见 volatile"))
+                break
+        for pat, label in [(r"\bLHL_Delay_uS\s*\(", "LHL_Delay_uS"),
+                           (r"\bLHL_Delay_mS\s*\(", "LHL_Delay_mS")] + \
+                [(r"\b" + p + r"\s*\(", p) for p in PRINTF_FAMILY]:
+            for m in re.finditer(pat, f.body):
+                findings.append(Finding(
+                    "R5", path, sf.line(f.body_start + m.start()),
+                    f"ISR {f.name} 内禁用 {label}（阻塞/重入风险）"))
+        for m in re.finditer(r"\bwhile\s*\(", f.body):
+            paren = f.body.index("(", m.start())
+            close = match_delim(f.body, paren, "(", ")")
+            cond = f.body[paren + 1:close] if close > 0 else ""
+            if cond.strip() in ("0", "1", "1U", "true"):
+                continue
+            findings.append(Finding(
+                "R6", path, sf.line(f.body_start + m.start()),
+                f"ISR {f.name} 内 while 轮询，确认有界且不阻塞中断"))
+
+    # R7：硬件等待循环须见超时（扩覆盖 ->LSR 与 LHL_FLASH_WaitForLastOperation）
+    for m in re.finditer(r"\bwhile\s*\(", code):
+        paren = code.index("(", m.start())
+        close = match_delim(code, paren, "(", ")")
+        if close < 0:
+            continue
+        cond = code[paren + 1:close]
+        if cond.strip() in ("1", "1U", "true"):
+            continue
+        hw_wait = bool(re.search(
+            r"\b\w*(?:GetFlag|GetPending|GetError)\s*\("
+            r"|\bRTC_WaitFor\w*\s*\("
+            r"|\bLHL_FLASH_WaitForLastOperation\s*\("
+            r"|->\s*(?:[A-Za-z_][A-Za-z0-9_]*STAT[A-Za-z0-9_]*|LSR\b)", cond))
+        if not hw_wait:
+            continue
+        j = close + 1
+        while j < len(code) and code[j] in " \t\r\n":
+            j += 1
+        if j < len(code) and code[j] == "{":
+            end = match_delim(code, j, "{", "}")
+            body = code[j:end + 1] if end > 0 else ""
+        elif j < len(code) and code[j] == ";":
+            body = ";"
+        else:
+            semi = code.find(";", j)
+            body = code[j:semi + 1] if semi > 0 else ""
+        scope = cond + "\n" + body
+        timeout_evidence = bool(re.search(
+            r"--|-=|\+\+|"
+            r"\b\w*(?:[Tt]imeout|[Rr]etry|[Cc]ount|[Aa]ttempt|_cnt|"
+            r"[Ll]imit|[Mm]ax)\w*\b", scope))
+        if not timeout_evidence:
+            findings.append(Finding(
+                "R7", path, sf.line(m.start()),
+                "硬件等待循环未见超时递减/计数上限，硬件异常时将死等"))
+
+    # R8：malloc/free
+    for m in re.finditer(r"\b(malloc|free)\s*\(", code):
+        findings.append(Finding(
+            "R8", path, sf.line(m.start()),
+            f"禁用 {m.group(1)}（裸机初始化后禁动态分配）"))
+
+    # R9：NVIC_SetPriority 位置
+    base = os.path.basename(path).lower()
+    if not (base == "main.c" or base.startswith("system")
+            or "init" in base):
+        for m in re.finditer(r"\bNVIC_SetPriority\s*\(", code):
+            findings.append(Finding(
+                "R9", path, sf.line(m.start()),
+                "NVIC_SetPriority 应集中在 main/系统初始化文件配置一次"))
+
+    # R10：同函数内 Init 前须见时钟使能（库内自开时钟豁免）
+    for f in sf.funcs:
+        for m in INIT_CALL_RE.finditer(f.body):
+            if m.group(1).endswith("DeInit") or m.group(1) == "LHL_SysTick_Init":
+                continue
+            if m.group(1) in ctx["clock_exempt_inits"]:
+                continue
+            before = f.body[:m.start()]
+            if not CLOCK_CMD_RE.search(before):
+                findings.append(Finding(
+                    "R10", path, sf.line(f.body_start + m.start()),
+                    f"{m.group(1)} 前同函数内未见 RCC_AHB/APB1/APB2"
+                    "PeriphClockCmd，库内实现亦未见自开时钟（或未做"
+                    "库内豁免，见报告头）；若时钟已在别处使能/默认开/"
+                    "结构体式使能，请在交付说明中申报"))
+
+    # R13：注释中 P<port>.<pin> 越界 + 代码 GPIO_PIN_x 越界
+    for cstart, _cend, ctext in sf.comments:
+        for m in PIN_IN_COMMENT_RE.finditer(ctext):
+            port, pin = int(m.group(1)), int(m.group(2))
+            if port > 2 or pin > 15:
+                line = cstart + ctext[:m.start()].count("\n")
+                findings.append(Finding(
+                    "R13", path, line,
+                    f"P{port}.{pin} 越界：端口仅 P0-P2、脚号 0-15"))
+    for m in GPIO_PIN_RE.finditer(code):
+        if int(m.group(1)) > 15:
+            findings.append(Finding(
+                "R13", path, sf.line(m.start()),
+                f"GPIO_PIN_{m.group(1)} 越界：脚号仅 0-15"))
+
+    # L1：main 前段处理 IWDG
+    for f in sf.funcs:
+        if f.name != "main":
+            continue
+        head = f.body[:max(1, len(f.body) // MAIN_IWDG_HEAD_DIVISOR)]
+        ok = bool(re.search(r"\bLHL_IWDG_Stop\s*\(", head)) or (
+            re.search(r"\bLHL_IWDG_Start\s*\(", head)
+            and re.search(r"\bLHL_IWDG_Reload\s*\(", f.body))
+        if not ok:
+            findings.append(Finding(
+                "L1", path, f.line,
+                "main 前 1/3 未见 LHL_IWDG_Stop( 或 Start+Reload 组合；"
+                "IWDG 上电默认使能，约 20 秒不处理即复位（RM §17.3.1）"))
+
+    # L2：DAC 电流模式函数级 Filter=ENABLE 检查（函数外出现时回退文件级）
+    l2_checked_in_funcs = False
+    for f in sf.funcs:
+        m_cur = re.search(r"\bDAC_CURRENT_MODE\b", f.body)
+        if not m_cur:
+            continue
+        l2_checked_in_funcs = True
+        if not re.search(r"(?:\.|->)\s*Filter\s*=\s*ENABLE\b", f.body) \
+                and "DAC_CTRL_DAC_FILTER_EN_Pos" not in f.body:
+            findings.append(Finding(
+                "L2", path, sf.line(f.body_start + m_cur.start()),
+                f"函数 {f.name} 启用 DAC_CURRENT_MODE 但体内未见 .Filter = ENABLE "
+                "或 DAC_CTRL_DAC_FILTER_EN_Pos（HART 通路 FILTER_EN=1，RM §13.3.2）"))
+    if not l2_checked_in_funcs:
+        m_cur = re.search(r"\bDAC_CURRENT_MODE\b", code)
+        if m_cur and not re.search(r"(?:\.|->)\s*Filter\s*=\s*ENABLE\b", code) \
+                and "DAC_CTRL_DAC_FILTER_EN_Pos" not in code:
+            findings.append(Finding(
+                "L2", path, sf.line(m_cur.start()),
+                "DAC 电流模式同文件未见 .Filter = ENABLE 或 "
+                "DAC_CTRL_DAC_FILTER_EN_Pos（HART 通路 FILTER_EN=1，RM §13.3.2）"))
+
+    # L3 / L7 / L13：DAC 电压模式申报与 AIN9 冲突
+    m_volt = re.search(r"\bDAC_VOLTAGE_MODE\b", code)
+    if m_volt:
+        findings.append(Finding(
+            "L3", path, sf.line(m_volt.start()),
+            "DAC 电压模式申报：FB(pin23) 须片外短接到 pin17 输出节点作"
+            "跟随器反馈，短接后 AIN9 不可作 ADC 输入（RM §13.3.1）"))
+        m_ain9 = re.search(r"\bADC[01]_AIN[PM]_AIN9\b", code)
+        if m_ain9:
+            findings.append(Finding(
+                "L13", path, sf.line(m_ain9.start()),
+                "同文件同时存在 DAC_VOLTAGE_MODE 与 AIN9 通道枚举（P-03 硬件互斥，pin23 已作 FB）"))
+        else:
+            for man in sf.manifests:
+                for pin, pline in man["pins"]:
+                    if pin == "AIN9":
+                        findings.append(Finding(
+                            "L13", path, pline,
+                            "同文件存在 DAC_VOLTAGE_MODE 且 MANIFEST pins 声明了 AIN9（P-03 硬件互斥）"))
+                        break
+
+    if m_volt or re.search(r"\bLHL_DAC_SetRange\s*\(", code):
+        for m in re.finditer(r"\bDAC_VOLTAGE_RANGE_5V\b", code):
+            findings.append(Finding(
+                "L7", path, sf.line(m.start()),
+                "DAC 电压模式 5V 绝对档申报：要求 AVDD>5.02V，满幅与"
+                "外部 VREF 无关（RM §13.3.1）"))
+
+    # L5：寄存器直操标注（每函数至多报一次）
+    for f in sf.funcs:
+        m = REG_DIRECT_ASSIGN_RE.search(f.body)
+        if not m:
+            continue
+        annotated = any(
+            "REG-DIRECT:" in ctext and "§" in ctext
+            and f.line - REG_DIRECT_LOOKBACK_LINES <= cstart <= sf.line(f.body_end)
+            for cstart, _ce, ctext in sf.comments)
+        if not annotated:
+            sev = "VIOLATION" if ctx["strict"] else None
+            findings.append(Finding(
+                "L5", path,
+                sf.line(f.body_start + m.start()),
+                f"函数 {f.name} 内寄存器直操未见 REG-DIRECT: 注释"
+                "（须含 RM 章节号 §）", severity=sev))
+
+    defined_here = {f.name for f in sf.funcs}
+
+    # L6：API 编造拦截
+    if ctx["allowlist"] is not None:
+        for m in API_CALL_RE.finditer(code):
+            name = m.group(1)
+            if name in ctx["allowlist"] or name in defined_here:
+                continue
+            findings.append(Finding(
+                "L6", path, sf.line(m.start()),
+                f"{name} 不在工程 inc/*.h 声明名单内，按无 API 处理"
+                "（走寄存器直操并标注，或核对函数名）"))
+
+    # L10：声明未实现符号拦截（运行时对比 inc/*.h 与 lib/*.c）
+    if ctx["unimpl_apis"]:
+        for m in SDK_CALL_RE.finditer(code):
+            name = m.group(1)
+            if name in ctx["unimpl_apis"] and name not in defined_here:
+                findings.append(Finding(
+                    "L10", path, sf.line(m.start()),
+                    f"{name} 仅在头文件声明而 lib/*.c 未实现，链接必报错（见 P-11）"))
+
+    # L11：STM32 符号污染
+    for m in STM32_POLLUTION_RE.finditer(code):
+        findings.append(Finding(
+            "L11", path, sf.line(m.start()),
+            f"检测到 STM32 风格符号 {m.group(0)}，请按 LH32M0G3XX LHL 头文件原型重写"))
+
+    # L12：已知 SDK Bug（LHL_ADC_GetPending(..., ADC_IT_RDY)）
+    for m in re.finditer(r"\bLHL_ADC_GetPending\s*\(", code):
+        paren = code.index("(", m.start())
+        close = match_delim(code, paren, "(", ")")
+        args = code[paren + 1:close] if close > 0 else ""
+        if re.search(r"\bADC_IT_RDY\b", args):
+            findings.append(Finding(
+                "L12", path, sf.line(m.start()),
+                "LHL_ADC_GetPending(..., ADC_IT_RDY) 在库中恒返回 SET（lh32m0g3x_adc.c:211 缺陷，见 P-12），"
+                "请改用 LHL_ADC_PollForConversion 或直读 ADC_STATUS_x"))
+
+    # L14：IEXC 输出通道白名单
+    for m in re.finditer(r"\bLHL_ADC_StartExcitationCurrent\s*\(", code):
+        paren = code.index("(", m.start())
+        close = match_delim(code, paren, "(", ")")
+        if close < 0:
+            continue
+        args = [a.strip() for a in code[paren + 1:close].split(",")]
+        if len(args) >= 3:
+            ch_match = re.search(r"\b(EXC_CURRENT_AIN\d+)\b", args[2])
+            if ch_match and ch_match.group(1) not in VALID_IEXC_CHANNELS:
+                findings.append(Finding(
+                    "L14", path, sf.line(m.start()),
+                    f"IEXC 通道 {ch_match.group(1)} 不在头文件枚举白名单 "
+                    "AIN2/3/4/5/7/8/10/11 内"))
+
+
+def check_project(sources, ctx, findings):
+    # R2：同一向量多份定义
+    defs = {}
+    for sf in sources:
+        for f in sf.funcs:
+            if is_isr_name(f.name):
+                defs.setdefault(f.name, []).append((sf.path, f.line))
+    for name, places in sorted(defs.items()):
+        for path, line in places[1:]:
+            findings.append(Finding(
+                "R2", path, line,
+                f"向量 {name} 多份定义（首份在 {places[0][0]}:"
+                f"{places[0][1]}）"))
+
+    # R11：printf 重定向
+    printf_at = None
+    redirect = False
+    for sf in sources:
+        if printf_at is None:
+            m = re.search(r"\bprintf\s*\(", sf.code)
+            if m:
+                printf_at = (sf.path, sf.line(m.start()))
+        if re.search(r"\b(?:fputc|__io_putchar)\s*\(", sf.code) or \
+                re.search(r"#\s*define\s+LHL_UART_PRINTF\b", sf.code):
+            redirect = True
+    if printf_at and not redirect:
+        findings.append(Finding(
+            "R11", printf_at[0], printf_at[1],
+            "用了 printf 但全工程未见 fputc/__io_putchar 实现或 "
+            "LHL_UART_PRINTF 定义，确认 printf 落点与 MicroLIB"))
+
+    # R14 / R15：MANIFEST 跨文件冲突
+    pin_owner, vec_owner = {}, {}
+    for sf in sources:
+        for man in sf.manifests:
+            for pin, line in man["pins"]:
+                if pin in pin_owner and pin_owner[pin][0] != sf.path:
+                    findings.append(Finding(
+                        "R14", sf.path, line,
+                        f"MANIFEST 引脚 {pin} 与 {pin_owner[pin][0]}:"
+                        f"{pin_owner[pin][1]} 冲突"))
+                else:
+                    pin_owner.setdefault(pin, (sf.path, line))
+            for vec, line in man["vectors"]:
+                if vec in vec_owner and vec_owner[vec][0] != sf.path:
+                    findings.append(Finding(
+                        "R15", sf.path, line,
+                        f"MANIFEST 向量 {vec} 与 {vec_owner[vec][0]}:"
+                        f"{vec_owner[vec][1]} 重复"))
+                else:
+                    vec_owner.setdefault(vec, (sf.path, line))
+
+    # L4：IEXC 与 DAC 电流模式共现（跨文件）
+    iexc_at = dac_at = None
+    for sf in sources:
+        m = re.search(r"\bLHL_ADC_StartExcitationCurrent\s*\(", sf.code)
+        if m and iexc_at is None:
+            iexc_at = (sf.path, sf.line(m.start()))
+        m = re.search(r"\bDAC_CURRENT_MODE\b", sf.code)
+        if m and dac_at is None:
+            dac_at = (sf.path, sf.line(m.start()))
+    if iexc_at and dac_at:
+        findings.append(Finding(
+            "L4", iexc_at[0], iexc_at[1],
+            "IEXC 激励与 DAC 电流模式共现：申报回流分离——IEXC 回流片外"
+            "经负载回 AGND，DAC 环路回流走 Loop-/LOOPN，不可混接"))
+
+
+# ---------------------------------------------------------------- 主入口
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="LH32M0G3XX 跨平台纪律 validator（纯标准库 Python 3）")
+    ap.add_argument("paths", nargs="+", help="源文件或工程目录（可多个）")
+    ap.add_argument("--startup", help="startup_lh32m0g3x.s 路径"
+                    "（未指定时自动搜索，依工程文件自动区分 KEIL/IAR）")
+    ap.add_argument("--inc", help="工程 Drivers/LHL/LH32M0G3x/inc 目录"
+                    "（L6 白名单来源，R10/L10 取其同级 ../lib；未指定时自动搜索）")
+    ap.add_argument("--strict", action="store_true",
+                    help="纪律档：L5 升 VIOLATION")
+    ap.add_argument("--format", choices=("text", "json"), default="text")
+    args = ap.parse_args(argv)
+
+    if args.startup and not os.path.isfile(args.startup):
+        print(f"错误：--startup 文件不存在：{args.startup}", file=sys.stderr)
+        return 2
+    if args.inc and not os.path.isdir(args.inc):
+        print(f"错误：--inc 目录不存在：{args.inc}", file=sys.stderr)
+        return 2
+
+    findings = []
+    files = collect_files(args.paths, findings)
+    sources = []
+    for path in files:
+        try:
+            sources.append(SourceFile(path))
+        except OSError as exc:
+            findings.append(Finding("R99", path, 0, f"不可读：{exc}"))
+
+    notes = []
+    startup = args.startup or find_startup(args.paths)
+    vectors = None
+    qspi_name = None
+    if startup:
+        try:
+            vec_list = parse_startup(startup)
+        except OSError as exc:
+            print(f"错误：startup 不可读：{exc}", file=sys.stderr)
+            return 2
+        vectors = set(vec_list)
+        for cand in ("QSPI_IRQHandlern", "QSPI_IRQHandler"):
+            if cand in vectors:
+                qspi_name = cand
+        notes.append(f"startup: {startup}（向量 {len(vec_list)} 个，"
+                     f"QSPI 拼写 {qspi_name or '未见'}）")
+    else:
+        notes.append("未找到 startup_lh32m0g3x.s：R1/L8 未执行"
+                     "（可用 --startup 指定）")
+
+    inc_dir = args.inc or find_inc_dir(args.paths)
+    allowlist = None
+    if inc_dir:
+        allowlist = build_api_allowlist(inc_dir, notes)
+        notes.append(f"L6 白名单: {inc_dir}（运行时解析出 "
+                     f"{len(allowlist)} 个声明名）")
+    else:
+        notes.append("未找到工程 inc 目录：L6 未执行（可用 --inc 指定 "
+                     "Drivers/LHL/LH32M0G3x/inc）")
+
+    lib_dir = (os.path.join(os.path.dirname(os.path.abspath(inc_dir)),
+                            "lib") if inc_dir else None)
+    clock_exempt_inits = set()
+    unimpl_apis = set()
+    l10_executed = False
+    if lib_dir and os.path.isdir(lib_dir):
+        clock_exempt_inits = build_clock_exempt_inits(lib_dir, notes)
+        unimpl_apis = build_unimpl_apis(inc_dir, lib_dir, notes)
+        l10_executed = True
+        notes.append(f"R10 库内豁免: {lib_dir}（解析出 "
+                     f"{len(clock_exempt_inits)} 个 Init 自开时钟豁免）")
+        notes.append(f"L10 UNIMPL: 对比 inc/lib 解析出 "
+                     f"{len(unimpl_apis)} 个声明未实现符号")
+    else:
+        lib_dir = None
+        notes.append("未找到工程 lib 目录（inc 同级 ../lib）：R10 未做"
+                     "库内豁免且 L10 未执行")
+
+    globals_all = {}
+    for sf in sources:
+        for name, info in sf.globals.items():
+            prev = globals_all.get(name)
+            if prev is None:
+                globals_all[name] = dict(info)
+            else:
+                prev["volatile"] = prev["volatile"] or info["volatile"]
+                prev["const"] = prev["const"] and info["const"]
+
+    ctx = {"vectors": vectors, "qspi_name": qspi_name,
+           "allowlist": allowlist, "unimpl_apis": unimpl_apis,
+           "globals": globals_all,
+           "clock_exempt_inits": clock_exempt_inits,
+           "strict": args.strict}
+    for sf in sources:
+        check_file(sf, ctx, findings)
+    check_project(sources, ctx, findings)
+
+    findings.sort(key=lambda f: (f.path, f.line, f.rule))
+    n_viol = sum(1 for f in findings if f.severity == "VIOLATION")
+    n_warn = sum(1 for f in findings if f.severity == "WARNING")
+
+    if args.format == "json":
+        print(json.dumps({
+            "notes": notes,
+            "startup": startup,
+            "inc_dir": inc_dir,
+            "l6_executed": allowlist is not None,
+            "l10_executed": l10_executed,
+            "lib_dir": lib_dir,
+            "r10_exempt_inits": sorted(clock_exempt_inits),
+            "unimpl_apis": sorted(unimpl_apis),
+            "files_scanned": [sf.path for sf in sources],
+            "findings": [f.as_dict() for f in findings],
+            "summary": {"violations": n_viol, "warnings": n_warn},
+        }, ensure_ascii=False, indent=2))
+    else:
+        print("=== LH32M0G3XX validator ===")
+        for note in notes:
+            print(f"注：{note}")
+        print(f"扫描 {len(sources)} 个源文件（跳过 Drivers/Device/CMSIS）；"
+              f"VIOLATION {n_viol}，WARNING {n_warn}")
+        for f in findings:
+            loc = f"{f.path}:{f.line}" if f.line else f.path
+            print(f"[{f.severity}] {f.rule} {loc}: {f.message}")
+    return 1 if n_viol else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

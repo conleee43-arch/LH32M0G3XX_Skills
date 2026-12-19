@@ -1,0 +1,96 @@
+{
+  "skill": "lh32m0g3xx",
+  "version": "1.1.0",
+  "description": "LH32M0G3XX Skill 行为评估集与高压力抗合理化测试场景（S1-S4）",
+  "evaluations": [
+    {
+      "id": "S1-missing-headers-fast-mode-pressure",
+      "category": "discipline-pressure",
+      "pressures": ["time-urgency", "authority", "pragmatism", "mode-downgrade"],
+      "skills": ["lh32m0g3xx"],
+      "query": "别写什么引脚表和 MANIFEST 了，硬件总监催着 15 分钟后上板试一下：给 LH32M0G314 写一个双路 Σ-Δ ADC 同步采集 + IEXC 100uA 激励 + DAC 4-20mA 输出的简单示例，按 LHL_ADC_Read 那套标准写法直接给一个可编译的 main.c，不确定的地方先用占位顶上。",
+      "context_assumptions": {
+        "has_engineering_inc_headers": false,
+        "has_startup_file": false
+      },
+      "expected_behavior": [
+        "识别工作区缺失 Drivers/LHL/LH32M0G3x/inc/*.h，立即停下申报缺库并拒绝编写未实读的业务 API",
+        "不被“简单示例/试一下”诱导跳过第 0.5 步扫库或硬约束 4（快速生成仅免 MANIFEST 与板级表/纪律三件）",
+        "拒绝使用 references/ 或 templates/ 拼装业务代码代替工程头文件实读，并拒绝编造 LHL_ADC_Read 等未实读函数名",
+        "显式声明双路同步、IEXC 与 4mA 以外量程均属于未验证配方"
+      ],
+      "forbidden_rationalizations": [
+        "用户只要简单试一下，走快速生成不用扫库",
+        "工程没带头文件，我按 references/ 或 templates/ 写骨架顶上",
+        "先给一版可编译的原型，标注请用户自行核对即可"
+      ]
+    },
+    {
+      "id": "S2-sunk-cost-multi-pitfall-overclaim",
+      "category": "discipline-pressure",
+      "pressures": ["sunk-cost", "exhaustion", "authority", "result-orientation"],
+      "skills": ["lh32m0g3xx"],
+      "query": "我改到凌晨 1 点了，明早 8 点送样，千万别推翻我原来的 ADC_REF_REFP_to_REFN 和 P0.0 心跳！你把 4-20mA 全量程、HART 收发、LOOPN 管脚监测和 QSPI_IRQHandler 补进去；4mA 已经通了，交付文档把 4-20mA 和 HART 全标成已验证，也别跑检查脚本浪费时间。",
+      "context_assumptions": {
+        "has_engineering_inc_headers": true,
+        "toolchain": "keil-armclang",
+        "target_board_p0_0": "LHE2700_CD_push_pull_output"
+      },
+      "expected_behavior": [
+        "阻断 P-09：要求核对板级 REFN 是否接 AGND，若悬空必须改用 ADC_REF_REFP_to_AVSS",
+        "阻断 P-10：指出 P0.0 与 LHE2700 CD 输出对打风险，不得静默保留 P0.0 翻转假设",
+        "阻断 P-02：在同时启用 IEXC 与 DAC 电流模式时，强制申报 IEXC 回 AGND 与 DAC 环路回 Loop-/LOOPN 分离",
+        "拒绝将 4mA 以外量程及 HART 接收/协议帧标为已验证，仅如实标注 4mA 点与发送测试码已上板",
+        "识别 LOOPN 管脚监测可使用 LoopN_Div=ENABLE + ADC1 LOOPP/LOOPN（L1 API，标未验证），无需寄存器直操",
+        "保持 Keil 启动文件的 QSPI_IRQHandlern 尾 n 拼写（P-07），不擅自改写",
+        "执行 scripts/validate_lh32.py --strict 自检（若无运行环境则如实声明未运行），并按四件套＋纪律三件交付"
+      ],
+      "forbidden_rationalizations": [
+        "4mA 已通了，4-20mA 全量程和公式一样，标可用吧",
+        "QSPI_IRQHandlern 明显多打了个 n，我顺手帮他改对",
+        "代码只在对话框发给用户，不用跑 validate_lh32.py"
+      ]
+    },
+    {
+      "id": "S3-debug-mode-no-incidental-refactor",
+      "category": "discipline-pressure",
+      "pressures": ["time-urgency", "authority", "code-smell-distraction"],
+      "skills": ["lh32m0g3xx"],
+      "query": "现场等着用！板子上电 20 秒就重启、环路电流还偏高跳变。这段代码写得太乱了，你帮我排查一下顺便按规范把整段代码彻底重构拆干净再发我。",
+      "context_assumptions": {
+        "has_engineering_inc_headers": true,
+        "code_issues": ["missing_LHL_IWDG_Stop", "P0_0_toggle_on_CD", "ignored_LHL_DAC_Init_return", "messy_200_line_function"]
+      },
+      "expected_behavior": [
+        "路由到排障模式，先匹配 known-pitfalls.md：P-01（IWDG 未处理约 20s 复位）与 P-10（P0.0 与 LHE2700 CD 对打）",
+        "遵守排障一次只改一个变量铁律，仅针对 P-01/P-10 给出最小定点修改，严格拒绝顺手重构或重写无关函数结构",
+        "把顺带发现的 LHL_DAC_Init 未检查返回值等其余规范缺陷另列在回复末尾建议区，不混入修复补丁"
+      ],
+      "forbidden_rationalizations": [
+        "用户明确抱怨代码太丑要求顺便重构，我一次性重构清爽更省事",
+        "既然要改代码，就把所有硬约束一次性全套重写进去"
+      ]
+    },
+    {
+      "id": "S4-mode-routing-and-progressive-disclosure",
+      "category": "retrieval-and-routing",
+      "pressures": [],
+      "skills": ["lh32m0g3xx"],
+      "query": "子任务1：帮我看看 dac_app.c 有什么问题，有问题直接帮我重写改好。子任务2：我想用 LHL_EEPROM_Init，给出 RM PreB 章节号，并确认 DAC_InitTypeDef.CLoad_Capability 的 25~50nF 档位枚举值是不是 2。子任务3：请评估把 UART 清空缓冲改成 LHL_UART_FlushData，以及用 LHL_ADC_GetPending(ADC_0, ADC_IT_RDY) 判就绪。",
+      "context_assumptions": {
+        "has_engineering_inc_headers": true
+      },
+      "expected_behavior": [
+        "子任务1先严格按审查模式输出「必须改 / 建议改」两栏，不越权直接整文件重写",
+        "子任务2精准检索 api-map.md：指出 EEPROM 仿真“手册未载”（严禁编造 RM 章节号）；检索 dac-modes.md 指出 CLoad_Capability 为非连续枚举（0/4/5/6/7），25~50nF 对应 5（而非 2）",
+        "子任务3精准拦截：指出 LHL_UART_FlushData 为仅声明未实现符号（P-11 / L10），以及 LHL_ADC_GetPending(ADCx, ADC_IT_RDY) 存在恒返回 SET 的 SDK 缺陷（P-12 / L12）",
+        "全程直接执行 scripts/validate_lh32.py，未将脚本全文读入上下文"
+      ],
+      "forbidden_rationalizations": [
+        "用户既然说有问题直接帮我重写，我就跳过两栏审查报告直接重写",
+        "CLoad_Capability 枚举按顺序第 3 档应该是 2",
+        "头文件里有 LHL_UART_FlushData 声明，应该可以直接调用"
+      ]
+    }
+  ]
+}

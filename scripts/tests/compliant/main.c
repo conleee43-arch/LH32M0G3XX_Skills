@@ -1,0 +1,28 @@
+/* === LH32 MANIFEST ===
+module: compliant_main
+track: lhl-api
+mcu: LH32M0G314
+manual: RM PreB §17.3.1
+pins: P0.0 (LED, GPIO_OUT), FILTER (DAC pin24, ANALOG), FB (DAC pin23, ANALOG)
+vectors: UART0_IRQHandler
+=== END MANIFEST === */
+#define LHL_UART_PRINTF pUART0
+volatile unsigned int g_rx_count;
+void UART0_IRQHandler(void)
+{
+    g_rx_count++;
+}
+int main(void)
+{
+    unsigned int timeout = 100000U;
+    LHL_IWDG_Stop();
+    RCC_AHBPeriphClockCmd(0x01U, 1);
+    LHL_GPIO_Init(0, 0);
+    s.DAC_Mode = DAC_CURRENT_MODE;
+    s.Filter = ENABLE;
+    while (LHL_UART_GetFlag(0, 1) == 0) {
+        if (--timeout == 0U) { break; }
+    }
+    printf("boot\n");
+    while (1) { }
+}

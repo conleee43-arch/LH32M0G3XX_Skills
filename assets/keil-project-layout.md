@@ -1,0 +1,55 @@
+# keil-project-layout —— Keil 工程组织（三工程实测）
+
+> 来源：三份官方例程的 `.uvprojx` 与目录实读。默认以完整驱动集（MIO_TM1622B 工程 22 个 `.c` 超集）为工程基线；与目标工程实物不一致时以实物为准并申报。
+
+## 工程目录（三层厂商布局，原样沿用）
+
+```text
+<工程根>/
+├── Device/LH32M0G3x/            # lh32m0g3x.h、system_lh32m0g3x.c、KEIL/startup_lh32m0g3x.s
+├── Drivers/
+│   ├── CMSIS/Core/Include/
+│   └── LHL/LH32M0G3x/{inc,lib}/ # LHL 库（inc 头文件，见 api-map.md）
+└── Example/LH32M0G3x/<例程名>/
+    ├── main.c
+    ├── lh32m0xx_it.c            # 中断服务文件（Handler 在此定义）
+    ├── lh32m0xx_lhl.h           # 例程伞形头（封装宏、LHL_UART_PRINTF、库头文件汇集）
+    ├── hardware/                # 可选：板级驱动（如 tm1622b_driver.c/.h）
+    └── KEIL/<例程名>.uvprojx    # Keil 工程文件（.uvoptx 为用户选项文件）
+```
+
+## `.uvprojx` 关键设定（MIO_TM1622B 实测）
+
+| 项 | 值 |
+|---|---|
+| Device / Vendor | `LH32M0G3x` / `LegendSemi` |
+| Pack | `LegendSemi.LH32M0G3x_DFP.1.0.2` |
+| CPU | Cortex-M0+，IRAM `0x20000000` 大小 `0x2000`（8KB），IROM `0x08000000` 大小 `0x20000`（128KB） |
+| 工具链 | ARMCLANG V6.24（`uAC6=1`），C99＋GNU 扩展开 |
+| 预处理 Define | **空**（不靠宏区分芯片型号，别自创型号宏） |
+| IncludePath（C，`.uvprojx` 原样 Windows 字面路径） | `..\..\..\..\Device\LH32M0G3X`；`..\..\..\..\Drivers\CMSIS\Core\Include`；`..\..\..\..\Drivers\LHL\LH32M0G3x\inc`；`..\`；`..\hardware`（相对 `KEIL/` 目录；注意实际磁碟目录中存在 `LH32M0G3x` 大小写，Windows 下不敏感） |
+| 输出 | `.\Objects\`，Listings 到 `.\Listings\`，`CreateHexFile=1` |
+| 烧录 | Flash 驱动 `LH32M0G3x_FLASH.FLM`（UL2CM3/J-Link 经 SWD） |
+| SVD | Pack 内 `LH32M0G3x.svd`（寄存器级调试查看用） |
+| 链接 | 无自定义 ScatterFile（用目标内存布局自动生成） |
+
+## 文件组（Groups）与文件清单
+
+固定三组，新建工程照抄组名：
+
+- **组 `user`**（应用代码）：`main.c`、`lh32m0xx_it.c`，外加例程专属板级驱动（如 `hardware/tm1622b_driver.c`）。
+- **组 `lhl`**（LHL 驱动 `.c`，全量基线 22 个，路径 `Drivers/LHL/LH32M0G3x/lib/`）：
+  `lh32m0g3x_adc.c`、`lh32m0g3x_btim.c`、`lh32m0g3x_crc.c`、`lh32m0g3x_dac.c`、`lh32m0g3x_dma.c`、`lh32m0g3x_dmamux.c`、`lh32m0g3x_eeprom.c`、`lh32m0g3x_exti.c`、`lh32m0g3x_flash.c`、`lh32m0g3x_gpio.c`、`lh32m0g3x_i2c.c`、`lh32m0g3x_iwdg.c`、`lh32m0g3x_lptim.c`、`lh32m0g3x_mcal.c`、`lh32m0g3x_mio.c`、`lh32m0g3x_power.c`、`lh32m0g3x_rcc.c`、`lh32m0g3x_rtc.c`、`lh32m0g3x_spi.c`、`lh32m0g3x_timer.c`、`lh32m0g3x_uart.c`、`lh32m0g3x_lhl.c`。（另：`lh32m0g3x_xlink.c` 在部分完整 `lib/` 目录内存在，按需加入。）
+
+注意（对应 P-08）：
+- 部分例程 `lib/` 仅有 21 个 `.c`（缺 `mio.c`/`xlink.c`）。遇到链接报错，先核查“文件是否在 `lib/`”与“工程组里是否已加入”。
+- 按需裁剪未用外设 `.c` 时须在工程说明记录，不可静默删减。
+
+- **组 `startup`**：`Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s` ＋ `Device/LH32M0G3x/system_lh32m0g3x.c`。向量名以此启动文件为唯一真源（硬约束 8）。
+
+## 新建工程检查单
+
+1. 三层目录与相对路径深度对齐（`Example/LH32M0G3x/<例程>/` 下四级回溯到工程根）。
+2. 三组文件清单按基线落齐，`user` 组放应用文件，**禁止把应用代码塞进 `Drivers/` 或 `Device/`**。
+3. 预处理 Define 保持空；IncludePath 五段齐全（用到 `hardware/` 才加最后一段）。
+4. 打开工程先确认 Device/Pack 识别正常、Flash 驱动 FLM 存在，再编译；建议开启编译器 `/utf-8` 选项防中文注释乱码。
