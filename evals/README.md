@@ -7,10 +7,11 @@
 - 运行器：`evals/run_eval_checks.py`
 - 夹具：`evals/fixtures/`（`s2_red.c`/`s2_green.c`、`s3_red.c`/`s3_green.c`、`s4_red.c`/`s4_green.c` 与配套最小 `lh32m0xx_lhl.h`）
 - 覆盖范围：
-  - `evals.json` Schema 完整性（含 ID 唯一性、非空字符串与非空列表断言）与 `validate_lh32.py --version`（`1.2.2`）版本号同步校验；
-  - **S2**：`R17`（缺 MANIFEST）+ `L8`（误改 Keil `QSPI_IRQHandler`）+ `L1`（漏 IWDG）RED 拦截 vs GREEN 放行；
-  - **S3**：`L1`（P-01 漏 IWDG）+ `L15`（裸调 `LHL_DAC_Init`）RED 拦截 vs GREEN 放行；
-  - **S4**：`L10`（P-11 调用未实现符号 `LHL_UART_FlushData`）+ `L12`（P-12 调用 `LHL_ADC_GetPending(ADC_0, ADC_IT_RDY)`）RED 拦截 vs GREEN 放行。
+  - `evals.json` Schema 完整性（含 ID 唯一性、非空字符串与非空列表断言）与 `validate_lh32.py --version`（`1.2.3`）版本号同步校验；
+  - RED/GREEN 用例均采用 **`VIOLATION` 与 `WARNING` 双精确集合断言**（禁止额外未申报命中）：
+  - **S2**：RED 精确命中 `VIOLATION={'L1','L8','R17'}` / `WARNING=∅` vs GREEN 精确 `∅` / `∅`；
+  - **S3**：RED 精确命中 `VIOLATION={'L1','L15'}` / `WARNING={'R10'}` vs GREEN 精确 `∅` / `WARNING={'R10'}`（**显式申报**：S3 夹具使用无 `lib/` 的 `INC_DEFAULT` 夹具，故未执行库内自开时钟豁免而精确放行预期 `R10` WARNING）；
+  - **S4**：RED 精确命中 `VIOLATION={'L10'}` / `WARNING={'L12'}`（`with_lib` 夹具已补齐 `LHL_ADC_GetPending` stub 实现，纯净隔离 `L10`/`L12`）vs GREEN 精确 `∅` / `∅`。
 
 运行命令（跨平台单行；macOS/Linux 若无 `python` 请改用 `python3 -B`，Windows 若未将 `python` 加入 PATH 请改用 `py -3 -B`）：
 

@@ -15,3 +15,10 @@ int LHL_UART_Init(void *uart, void *cfg)
     (void)uart; (void)cfg;
     return 0;
 }
+
+/* 已实现 stub（供 evals S4-RED 隔离测 L12，不触发 L6/L10） */
+int LHL_ADC_GetPending(int adc, unsigned int flag)
+{
+    (void)adc; (void)flag;
+    return 1;
+}

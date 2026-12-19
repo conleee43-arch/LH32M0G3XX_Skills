@@ -17,7 +17,7 @@ import re
 import sys
 
 # ---------------------------------------------------------------- 版本与常量配置
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 VALID_TRACKS = {"lhl-api", "lhl-api+reg", "reg-direct"}
 REQUIRED_MANIFEST_FIELDS = ("module", "track", "mcu", "manual", "pins", "vectors", "clocks", "depends")
 MANIFEST_NONE_VALUES = {"(none)", "none", "-"}
@@ -337,9 +337,26 @@ def strip_attributes(prefix):
 
 
 def is_func_declaration(code, match_start, close_paren, funcs):
-    """判断 match_start 处的 identifier(...) 是否为函数原型/声明（含函数体内局部原型）而非调用。"""
+    """判断 match_start 处的 identifier(...) 是否为函数原型/声明（含函数体内局部原型及后置 __attribute__）而非调用。"""
     in_func = any(f.body_start < match_start < f.body_end for f in funcs)
-    after = code[close_paren + 1:].lstrip()
+    j = close_paren + 1
+    while j < len(code):
+        while j < len(code) and code[j] in " \t\r\n":
+            j += 1
+        if code.startswith("__attribute__", j):
+            am = re.match(r"__attribute__\s*\(", code[j:])
+            if am:
+                ap_start = j + am.end() - 1
+                ap_end = match_delim(code, ap_start, "(", ")")
+                if ap_end > ap_start:
+                    j = ap_end + 1
+                    continue
+        im = re.match(r"[A-Za-z_][A-Za-z0-9_]*\b", code[j:])
+        if im and im.group(0) not in KEYWORDS:
+            j += im.end()
+            continue
+        break
+    after = code[j:]
     if not (after.startswith(";") or (not in_func and after.startswith("{"))):
         return False
     stmt_start = max(code.rfind(";", 0, match_start),
@@ -711,20 +728,68 @@ def _check_parent_ide_subdirs(parent_dir):
     return has_ewp, has_uvprojx
 
 
+def has_none_mix(val):
+    """判断字段值是否将 (none)/none 与有效内容混写（整值 (none)/none/- 视为合法空声明）。"""
+    s = (val or "").strip()
+    if not s or s.lower() in MANIFEST_NONE_VALUES:
+        return False
+    return bool(re.search(r"(?:\(\s*none\s*\)|(?:^|[\s,;，；])none(?=$|[\s,;，；]))", s, re.I))
+
+
+def reachable_headers(sf, header_inc_graph):
+    """返回 sf 直接或间接 #include 到的头文件 basename 小写集合（若 sf 本身为 .h 亦包含自身）。"""
+    seen = set()
+    if sf.path.lower().endswith(".h"):
+        seen.add(os.path.basename(sf.path).lower())
+    queue = list(sf.includes)
+    while queue:
+        cur = queue.pop(0)
+        if cur in seen:
+            continue
+        seen.add(cur)
+        queue.extend(header_inc_graph.get(cur, ()))
+    return seen
+
+
+def _check_direct_ide_files(directory):
+    """仅检查单个目录直系文件（不递归子目录）中的 .ewp 与 .uvprojx/.uvproj。"""
+    has_ewp = False
+    has_uvprojx = False
+    try:
+        entries = os.listdir(directory)
+    except OSError:
+        return False, False
+    for fn in entries:
+        low = fn.lower()
+        if low.endswith(".ewp"):
+            has_ewp = True
+        elif low.endswith((".uvprojx", ".uvproj")):
+            has_uvprojx = True
+    return has_ewp, has_uvprojx
+
+
 def detect_toolchain_files(inputs):
-    """检测输入工程中的 .ewp 与 .uvprojx/.uvproj；返回 (has_ewp, has_uvprojx)。"""
+    """检测输入工程中的 .ewp 与 .uvprojx/.uvproj；单文件绝不递归扫描无关子目录。"""
     has_ewp = False
     has_uvprojx = False
     for p in inputs:
-        scan_dir = p if os.path.isdir(p) else os.path.dirname(os.path.abspath(p))
-        if not scan_dir or not os.path.isdir(scan_dir):
-            continue
-        e, u = _scan_dir_for_ide_files(scan_dir)
-        if not e and not u:
-            # 仅当当前扫描目录内无任何工程文件时，向上一级检查标准 IDE 子目录
-            parent = os.path.dirname(os.path.abspath(scan_dir))
-            if parent and parent != os.path.abspath(scan_dir):
-                e, u = _check_parent_ide_subdirs(parent)
+        if os.path.isdir(p):
+            e, u = _scan_dir_for_ide_files(p)
+            if not e and not u:
+                parent = os.path.dirname(os.path.abspath(p))
+                if parent and parent != os.path.abspath(p):
+                    e, u = _check_parent_ide_subdirs(parent)
+        else:
+            scan_dir = os.path.dirname(os.path.abspath(p))
+            if not scan_dir or not os.path.isdir(scan_dir):
+                continue
+            e1, u1 = _check_direct_ide_files(scan_dir)
+            e2, u2 = _check_parent_ide_subdirs(scan_dir)
+            e, u = (e1 or e2), (u1 or u2)
+            if not e and not u:
+                parent = os.path.dirname(scan_dir)
+                if parent and parent != scan_dir:
+                    e, u = _check_parent_ide_subdirs(parent)
         has_ewp = has_ewp or e
         has_uvprojx = has_uvprojx or u
     return has_ewp, has_uvprojx
@@ -777,7 +842,7 @@ def find_startup(inputs, toolchain_info=None):
     def sort_key(item):
         tier, depth, cand = item
         parent_dir = os.path.basename(os.path.dirname(cand)).upper()
-        return (tier, depth, 0 if parent_dir == wanted else 1, cand)
+        return (tier, 0 if parent_dir == wanted else 1, depth, cand)
     ordered = sorted(best.values(), key=sort_key)
     return ordered[0][2]
 
@@ -1125,24 +1190,41 @@ def check_file(sf, ctx, findings):
                 f"GPIO_PIN_{m.group(1)} 越界：硬件单端口仅 0-7（RM PreB §6.2；"
                 "GPIO_PIN_8..15 在 lh32m0g3x_gpio.c 中会触发移位 UB）"))
 
-    # R17：纪律档（--strict）下每个 .c 文件头须带完整必填字段 MANIFEST、无重复键、无 #if 0 隐藏且 track 一致
+    # R17：纪律档（--strict）下每个 .c 文件头须且仅带 1 个完整必填字段 MANIFEST（禁 #if 0、禁置代码后、禁双块、禁 (none) 混写）
     if ctx["strict"] and path.lower().endswith(".c"):
         if not sf.manifests:
             findings.append(Finding(
                 "R17", path, 1,
                 "纪律档（--strict）要求每个 .c 文件头包含完整 LH32 MANIFEST 块（不可放在 #if 0 内）"))
         else:
+            first_code_line = None
+            for idx_ln, ln in enumerate(sf.code.split("\n"), 1):
+                if ln.strip():
+                    first_code_line = idx_ln
+                    break
+            if len(sf.manifests) > 1:
+                for extra_man in sf.manifests[1:]:
+                    findings.append(Finding(
+                        "R17", path, extra_man["line"],
+                        "每个 .c 文件头仅允许 1 个 LH32 MANIFEST 块，禁止重复声明多块"))
             for man in sf.manifests:
-                if sf.funcs and man["line"] > sf.funcs[0].line:
+                if ((first_code_line is not None and man["line"] > first_code_line)
+                        or (sf.funcs and man["line"] > sf.funcs[0].line)):
                     findings.append(Finding(
                         "R17", path, man["line"],
-                        "LH32 MANIFEST 须位于文件头（首个函数定义之前），不可置于函数之后或文件尾"))
+                        "LH32 MANIFEST 须位于文件头（首个 #include/声明/函数之前），不可置于代码之后或文件尾"))
                 if man.get("duplicates"):
                     dup_keys = sorted({k for k, _ln in man["duplicates"]})
                     findings.append(Finding(
                         "R17", path, man["duplicates"][0][1],
                         f"MANIFEST 存在重复字段：{', '.join(dup_keys)}"))
                 fields = man.get("fields", {})
+                for nm_key in ("pins", "vectors", "clocks", "depends", "regdirect"):
+                    nm_val = fields.get(nm_key, "")
+                    if has_none_mix(nm_val):
+                        findings.append(Finding(
+                            "R17", path, man["line"],
+                            f"MANIFEST {nm_key} 不可将 (none)/none 与有效内容混写：{nm_val}"))
                 missing = [k for k in REQUIRED_MANIFEST_FIELDS
                            if not fields.get(k, "").strip()]
                 if missing:
@@ -1308,15 +1390,17 @@ def check_file(sf, ctx, findings):
         if any(o != sf.path for o in owners) and name not in ctx["external_defined_in_project"]
     }
     sf_declared = ctx["file_declared"].get(sf.path, set())
-    extra_declared = (ctx["header_declared"] | sf_declared) - ctx["unimpl_apis"] - other_c_static
+    included_hdr_syms = set()
+    for hname in reachable_headers(sf, ctx["header_inc_graph"]):
+        included_hdr_syms.update(ctx["header_symbols_by_name"].get(hname, ()))
+    extra_declared = (included_hdr_syms | sf_declared) - ctx["unimpl_apis"] - other_c_static
 
-    # L6：API 编造拦截（排除白名单、外部定义、本文件定义、头文件 inline、有效原型声明及用户宏）
+    # L6：API 编造拦截（仅放行白名单、外部定义、本文件定义/原型/宏、以及直接或间接 #include 的头文件符号）
     if ctx["allowlist"] is not None:
         l6_allowed = (
             ctx["allowlist"]
             | allowed_defined
-            | ctx["header_inline_defined"]
-            | ctx["project_macros"]
+            | ctx["file_macros"].get(sf.path, set())
             | extra_declared
         )
         for m in API_CALL_RE.finditer(code):
@@ -1557,7 +1641,7 @@ def check_file(sf, ctx, findings):
                     var_name = m_var.group(1)
                     rest = f.body[semi_pos + 1:]
                     cleaned_rest = re.sub(
-                        r"\(\s*void\s*\)\s*\(?\s*" + re.escape(var_name) + r"\s*\)?\s*;",
+                        r"\(\s*void\s*\)\s*\(?\s*" + re.escape(var_name) + r"\s*\)?(?=\s*(?:[;,)]|$))",
                         " ", rest)
                     if not re.search(r"\b" + re.escape(var_name) + r"\b(?!\s*=(?!=))", cleaned_rest):
                         findings.append(Finding(
@@ -1643,7 +1727,7 @@ def check_project(sources, ctx, findings):
         else:
             p0, l0 = printf_sites[0][0].path, printf_sites[0][1]
             if other_file_macro:
-                msg = ("用了 printf 且 LHL_UART_PRINTF 未定义在工程伞形头 lh32m0xx_lhl.h 内："
+                msg = ("用了 printf 且 LHL_UART_PRINTF 未定义在例程配置入口头 lh32m0xx_lhl.h 内："
                        "写在 .c 或其他无关头文件中无法控制独立编译单元 lh32m0g3x_lhl.c 的 fputc 开关")
             elif has_static_fputc:
                 msg = ("用了 printf 但仅检测到 static fputc/__io_putchar/putchar（内部链接无法重定向标准库 printf），"
@@ -1845,18 +1929,25 @@ def main(argv=None):
     filter_en_re = re.compile(
         r"(?:\.|->)\s*Filter\s*=\s*(?:\(\s*[A-Za-z_][A-Za-z0-9_\s\*]*\)\s*)?ENABLE\b|DAC_CTRL_DAC_FILTER_EN_Pos")
     external_defined_in_project = set()
-    header_inline_defined = set()
     static_in_c_files = {}
-    header_declared = set()
     file_declared = {}
-    project_macros = set()
+    file_macros = {}
+    header_inc_graph = {}
+    header_symbols_by_name = {}
     filter_en_funcs = {}
     for sf in sources:
         is_hdr = sf.path.lower().endswith(".h")
+        bname = os.path.basename(sf.path).lower()
+        if is_hdr:
+            header_inc_graph.setdefault(bname, set()).update(sf.includes)
+            hdr_syms = header_symbols_by_name.setdefault(bname, set())
+        else:
+            hdr_syms = None
         f_decls = set()
+        f_macros = set()
         for f in sf.funcs:
             if is_hdr:
-                header_inline_defined.add(f.name)
+                hdr_syms.add(f.name)
             elif not f.is_static:
                 external_defined_in_project.add(f.name)
             else:
@@ -1864,7 +1955,9 @@ def main(argv=None):
             if filter_en_re.search(f.body):
                 filter_en_funcs[f.name] = f.body
         for mm in re.finditer(r"(?m)^\s*#\s*define\s+((?:LHL|MACL|MIO)_[A-Za-z0-9_]+)", sf.code):
-            project_macros.add(mm.group(1))
+            f_macros.add(mm.group(1))
+            if hdr_syms is not None:
+                hdr_syms.add(mm.group(1))
         for ma in API_CALL_RE.finditer(sf.code):
             if is_in_define_line(sf.code, ma.start()):
                 continue
@@ -1872,20 +1965,21 @@ def main(argv=None):
             close = match_delim(sf.code, paren, "(", ")")
             if close >= 0 and is_func_declaration(sf.code, ma.start(), close, sf.funcs):
                 f_decls.add(ma.group(1))
-                if is_hdr:
-                    header_declared.add(ma.group(1))
+                if hdr_syms is not None:
+                    hdr_syms.add(ma.group(1))
         file_declared[sf.path] = f_decls
+        file_macros[sf.path] = f_macros
 
     ctx = {"vectors": vectors, "qspi_name": qspi_name,
            "allowlist": allowlist, "unimpl_apis": unimpl_apis,
            "status_apis": status_apis,
            "globals": globals_all,
            "external_defined_in_project": external_defined_in_project,
-           "header_inline_defined": header_inline_defined,
            "static_in_c_files": static_in_c_files,
-           "header_declared": header_declared,
+           "header_inc_graph": header_inc_graph,
+           "header_symbols_by_name": header_symbols_by_name,
            "file_declared": file_declared,
-           "project_macros": project_macros,
+           "file_macros": file_macros,
            "filter_en_funcs": filter_en_funcs,
            "clock_exempt_inits": clock_exempt_inits,
            "strict": args.strict}

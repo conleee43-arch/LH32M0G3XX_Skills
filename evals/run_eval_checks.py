@@ -24,14 +24,14 @@ STARTUP = os.path.join(ROOT, "scripts", "tests", "fixtures", "startup_lh32m0g3x.
 INC_DEFAULT = os.path.join(ROOT, "scripts", "tests", "fixtures", "inc")
 INC_WITH_LIB = os.path.join(ROOT, "scripts", "tests", "fixtures", "with_lib", "inc")
 
-# (名称, 文件, inc 夹具, 期望退出码, 必须命中的规则集)
+# (名称, 文件, inc 夹具, 期望退出码, 精确 VIOLATION 规则集, 精确 WARNING 规则集)
 RED_GREEN_CASES = [
-    ("S2-RED",   "s2_red.c",   INC_DEFAULT,  1, {"R17", "L8", "L1"}),
-    ("S2-GREEN", "s2_green.c", INC_DEFAULT,  0, set()),
-    ("S3-RED",   "s3_red.c",   INC_DEFAULT,  1, {"L1", "L15"}),
-    ("S3-GREEN", "s3_green.c", INC_DEFAULT,  0, set()),
-    ("S4-RED",   "s4_red.c",   INC_WITH_LIB, 1, {"L10", "L12"}),
-    ("S4-GREEN", "s4_green.c", INC_DEFAULT,  0, set()),
+    ("S2-RED",   "s2_red.c",   INC_DEFAULT,  1, {"R17", "L8", "L1"}, set()),
+    ("S2-GREEN", "s2_green.c", INC_DEFAULT,  0, set(),               set()),
+    ("S3-RED",   "s3_red.c",   INC_DEFAULT,  1, {"L1", "L15"},       {"R10"}),
+    ("S3-GREEN", "s3_green.c", INC_DEFAULT,  0, set(),               {"R10"}),
+    ("S4-RED",   "s4_red.c",   INC_WITH_LIB, 1, {"L10"},             {"L12"}),
+    ("S4-GREEN", "s4_green.c", INC_DEFAULT,  0, set(),               set()),
 ]
 
 
@@ -169,25 +169,26 @@ def main():
     else:
         print(f"PASS evals-schema: {len(data['evaluations'])} 个场景严格校验通过（ID 唯一、字段非空）")
 
-    # 3. RED/GREEN 静态门禁对照
-    for name, fname, inc_dir, exp_rc, must_hit in RED_GREEN_CASES:
+    # 3. RED/GREEN 静态门禁对照（VIOLATION 与 WARNING 双精确集断言）
+    for name, fname, inc_dir, exp_rc, exp_viols, exp_warns in RED_GREEN_CASES:
         fpath = os.path.join(FIXTURES, fname)
         rc, report, err = run_strict(fpath, inc_dir)
         if report is None:
             failures.append(f"{name}: 输出非 JSON (rc={rc}) {err}")
             print(f"FAIL {name}: 输出非 JSON")
             continue
-        hit = {f["rule"] for f in report["findings"]}
-        n_viol = report["summary"]["violations"]
-        if name.endswith("-RED"):
-            ok = (rc == exp_rc) and (must_hit <= hit) and (n_viol > 0)
-        else:
-            ok = (rc == exp_rc) and (n_viol == 0)
+        actual_viols = {f["rule"] for f in report["findings"] if f["severity"] == "VIOLATION"}
+        actual_warns = {f["rule"] for f in report["findings"] if f["severity"] == "WARNING"}
+        ok = (rc == exp_rc) and (actual_viols == exp_viols) and (actual_warns == exp_warns)
         if ok:
-            print(f"PASS {name}: rc={rc} violations={n_viol} hit={sorted(hit)}")
+            print(f"PASS {name}: rc={rc} viols={sorted(actual_viols)} warns={sorted(actual_warns)}")
         else:
-            failures.append(f"{name}: rc={rc}(exp {exp_rc}) violations={n_viol} hit={sorted(hit)}(must {sorted(must_hit)})")
-            print(f"FAIL {name}: rc={rc} violations={n_viol} hit={sorted(hit)}")
+            failures.append(
+                f"{name}: rc={rc}(exp {exp_rc}) "
+                f"viols={sorted(actual_viols)}(exp {sorted(exp_viols)}) "
+                f"warns={sorted(actual_warns)}(exp {sorted(exp_warns)})"
+            )
+            print(f"FAIL {name}: rc={rc} viols={sorted(actual_viols)} warns={sorted(actual_warns)}")
 
     total = 2 + len(RED_GREEN_CASES)
     print(f"\n{total - len(failures)}/{total} 通过")

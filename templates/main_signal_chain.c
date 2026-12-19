@@ -13,7 +13,7 @@
  *   - ADC_Config / ADC_ReadVoltage：出自工程 lh32m0g3x_adc.h/.c 实读（差分路径未上板验证）
  *   - DAC_Config_CurrentMode / Loop_SetCurrent_mA：出自 RM PreB §13.3.2
  *     （4mA 点与发送测试码已上板，其余量程点未验证）
- * 使用：先落引脚分配表再改 /*@@ @@*/；ADC 通道与 Reference（单位：V）按板级实填。
+ * 使用：先落引脚分配表再改 @@ @@；ADC 通道与 Reference（单位：V）按板级实填。
  * 编码：UTF-8 无 BOM（LF）。
  ******************************************************************************/
 
@@ -34,7 +34,7 @@ depends: lh32m0g3x_iwdg.c, lh32m0g3x_rcc.c, lh32m0g3x_gpio.c, lh32m0g3x_uart.c, 
 #include "lh32m0xx_lhl.h"
 
 /* printf 经独立编译单元 lh32m0g3x_lhl.c 的 fputc 重定向至 UART0：
- * 必须在工程伞形头 lh32m0xx_lhl.h（或编译器 -D 宏）中定义 LHL_UART_PRINTF（例如 pUART0），
+ * 必须在例程配置入口头 lh32m0xx_lhl.h（或编译器 -D 宏）中定义 LHL_UART_PRINTF（例如 pUART0），
  * 并勾选 Keil MicroLIB。写在 .c 内且置于 include 之后对 lhl.c 无效。 */
 
 /* Private define ------------------------------------------------------------*/
@@ -173,13 +173,13 @@ void UART0_Config(void)
 
 /******************************************************************************
  * ADC0 单通道连续差分采集配置（未验证配方；单端 AIN8 对 AVSS 已跑通，见 adc-sigma-delta.md）。
- * 函数/字段/枚举出自 lh32m0g3x_adc.h 实读；通道与基准按板级实填 /*@@ @@*/。
+ * 函数/字段/枚举出自 lh32m0g3x_adc.h 实读；通道与基准按板级实填 @@ @@。
  ******************************************************************************/
 void ADC_Config(void)
 {
     REF_InitTypeDef REF_InitStructure;
 
-    /* 基准：内部 2.5V（/*@@ 按板级基准走法改：如单端接 AVSS 则 ReferenceSelect 用 ADC_REF_REFP_to_AVSS @@*/） */
+    /* 基准：内部 2.5V（按板级基准走法改：如单端接 AVSS 则 ReferenceSelect 用 ADC_REF_REFP_to_AVSS） */
     REF_InitStructure.VREF         = REF_INTERNAL_2P5V;
     REF_InitStructure.VREF_Boost   = DISABLE;
     REF_InitStructure.VDRIVE       = REF_INTERNAL_OFF;

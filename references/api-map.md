@@ -30,11 +30,11 @@
 | `lh32m0g3x_mio.h` | MIO 灵活 IO | §22 | S | `LHL_MIO_Init/DeInit/Reset/TimerInit/ShifterInit/UARTInit/ITConfig/GetPending/GetFlag` 及 `static inline MIO_*` | TM1622B/MIO 已验 | 多项 `MIO_*` 仅声明未实现（见下表） |
 | `lh32m0g3x_xlink.h` | CROSSLINK | §10 | S | `LHL_XLINK_Init`、`LHL_XLINK_InvertSingal`（原文拼写 `Singal` 照抄） | 官方例程/源码复核 | 输入源/边沿/LU 大部走 L2/L3 直操（§10.4–10.6） |
 | `lh32m0g3x_mcal.h` | MACL 乘加 | §9 | S | `MACL_Reset`、`MACL_simula0a1/uimula0a1/sfmula0a1/ufmula0a1` | 未验 | 其余指令与非线性校准走 L2/L3 直操（§9.4–9.7） |
-| `lh32m0g3x_lhl_config.h` | 库配置/公共声明 | — | — | 预声明全部 IRQHandler；`LHL_IncTick/GetTick`、`LHL_RB_*` 环形缓冲、`LHL_Divide_Round`、`LHL_NRM_TIMEOUT` | 已验 | 与启动文件共同约束向量名 |
+| `lh32m0g3x_lhl_config.h` | **外设汇总伞形头**/库配置 | — | — | 集中 `#include` 全部外设驱动头文件；预声明全部 IRQHandler；`LHL_IncTick/GetTick`、`LHL_RB_*` 环形缓冲、`LHL_Divide_Round`、`LHL_NRM_TIMEOUT` | 已验 | 与启动文件共同约束向量名 |
 | `sdk_mio_common.h` | MIO 公共定义 | §22 | — | MIO 公共宏与类型，以工程实读为准 | 官方例程/源码复核 | |
 
 **公共核心文件与未挂牌条目（不在上表 24 个头文件内）**：
-- `lh32m0xx_lhl.h`（官方三层布局归属各例程私有目录 `Example/LH32M0G3x/<例程名>/lh32m0xx_lhl.h`，独立快照中若置于 `Drivers/` 仅为参考副本）与 `lh32m0g3x_lhl.c`（归属 `Drivers/LHL/LH32M0G3x/lib/`）：前者包含封装选择宏（`QFN48_PKG`/`QFN40_PKG`/`QFN32_PKG`）、`LHL_UART_PRINTF`（开启后由 `lhl.c` 提供 `fputc`/`fgetc`）、时钟宏 `SYS_VALUE/HSI_VALUE`；后者提供 `LHL_Delay_uS`、`LHL_Delay`、`LHL_SysTick_Init`、`LHL_IncTick/GetTick`、`LHL_RB_*`、`LHL_Divide_Round`。使用这些通用函数时 MANIFEST `depends` 须列 `lh32m0g3x_lhl.c`。
+- `lh32m0xx_lhl.h`（**例程配置入口头**，官方三层布局归属各例程私有目录 `Example/LH32M0G3x/<例程名>/lh32m0xx_lhl.h`，独立快照中若置于 `Drivers/` 仅为参考副本且会被 validator `SKIP_DIRS` 跳过）与 `lh32m0g3x_lhl.c`（归属 `Drivers/LHL/LH32M0G3x/lib/`）：前者定义封装选择宏（`QFN48_PKG`/`QFN40_PKG`/`QFN32_PKG`）、`USE_LHL_DRIVERS`、`LHL_UART_PRINTF`（开启后由 `lhl.c` 提供 `fputc`/`fgetc`）、时钟宏 `SYS_VALUE/HSI_VALUE` 并 `#include "lh32m0g3x_lhl_config.h"`（真正汇总全部外设头文件的伞形头）；后者提供 `LHL_Delay_uS`、`LHL_Delay`、`LHL_SysTick_Init`、`LHL_IncTick/GetTick`、`LHL_RB_*`、`LHL_Divide_Round`。使用这些通用函数时 MANIFEST `depends` 须列 `lh32m0g3x_lhl.c`。
 - `lh32m0g3x_owi.h`：仅 MIO 快照带 45 行空壳（`#define OWI_EN`），无任何函数；基址 `OWI_BASE 0x40012840` 落于 AFE 地址空间，RM PreB 目录无独立 OWI 章 → 全直操（L3）且标注手册未独立成章。
 - `QSPI`：仅见于启动向量表名（`QSPI_IRQHandlern`/`QSPI_IRQHandler`），无驱动文件且 RM PreB 无独立章 → 暂列不用/直操区。
 - `qfplib-m0-full.h` / `.a`：M0+ 软件浮点库，按目标工程现有链接配置决定。
