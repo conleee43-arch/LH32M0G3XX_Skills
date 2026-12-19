@@ -210,6 +210,185 @@ def main():
             failures.append(f"R17-empty-and-bad-track: {bad_detail}")
             print("FAIL R17-empty-and-bad-track")
 
+    # R17：封堵 (none) 混写、#if 0 隐藏 / 文件尾放置、重复字段覆盖
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        r17_hard = [
+            ("none_mix.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\nregdirect: DAC CLAMPH (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+            ("if0_eof.c", "void f(void) {}\n#if 0\n/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\n=== END MANIFEST === */\n#endif\n"),
+            ("eof_after_fn.c", "void f(void) {}\n/* === LH32 MANIFEST ===\nmodule: m\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\n=== END MANIFEST === */\n"),
+            ("dup_key.c", "/* === LH32 MANIFEST ===\nmodule: m\ntrack: invalid_xxx\ntrack: lhl-api\nmcu: LH32M0G314\nmanual: RM §1\npins: (none)\nvectors: (none)\n=== END MANIFEST === */\nvoid f(void) {}\n"),
+        ]
+        ok_hard = True
+        bad_hard = []
+        for fn, content in r17_hard:
+            fp = os.path.join(td, fn)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            rc, rep, _ = run_validator([fp], extra=("--strict",))
+            hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+            if not (rc == 1 and "R17" in hit):
+                ok_hard = False
+                bad_hard.append((fn, rc, sorted(hit)))
+        if ok_hard:
+            print("PASS R17-hardened: (none) 混写/#if 0/文件尾/重复字段全拦截")
+        else:
+            failures.append(f"R17-hardened: {bad_hard}")
+            print("FAIL R17-hardened")
+
+    # L15：封堵 (void)(...)、赋值后 (void)st、case/do/顶层逗号表达式
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        l15_ext = [
+            ("void_paren.c", "void f(void) { (void)(LHL_DAC_Init(0)); }\n"),
+            ("void_st.c", "void f(void) { int st = LHL_DAC_Init(0); (void)st; }\n"),
+            ("case_bare.c", "void f(int x) { switch (x) { case 0: LHL_DAC_Init(0); break; } }\n"),
+            ("do_bare.c", "void f(void) { do LHL_DAC_Init(0); while (0); }\n"),
+            ("comma_bare.c", "void f(void) { int a = 0; a = 1, LHL_DAC_Init(0); (void)a; }\n"),
+        ]
+        ok_ext = True
+        bad_ext = []
+        for fn, content in l15_ext:
+            fp = os.path.join(td, fn)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            rc, rep, _ = run_validator([fp])
+            hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+            if not (rc == 1 and "L15" in hit):
+                ok_ext = False
+                bad_ext.append((fn, rc, sorted(hit)))
+        if ok_ext:
+            print("PASS L15-extended-bypasses: (void)(...)/(void)st/case/do/逗号裸调全拦截")
+        else:
+            failures.append(f"L15-extended-bypasses: {bad_ext}")
+            print("FAIL L15-extended-bypasses")
+
+    # L2：d.Filter = (FunctionalState)ENABLE 强转不误报
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "l2_cast_flt.c")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write("void f(void) { d.DAC_Mode = DAC_CURRENT_MODE; d.Filter = (FunctionalState)ENABLE; }\n")
+        rc, rep, _ = run_validator([fp])
+        hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+        if rc == 0 and "L2" not in hit:
+            print("PASS L2-cast-filter-ok: 强转 Filter=ENABLE 不误报 L2")
+        else:
+            failures.append(f"L2-cast-filter-ok: rc={rc} hit={hit}")
+            print("FAIL L2-cast-filter-ok")
+
+    # L6：static 内部链接跨文件调用必须报 L6
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        fa = os.path.join(td, "a.c")
+        fb = os.path.join(td, "b.c")
+        with open(fa, "w", encoding="utf-8") as fh:
+            fh.write("static void LHL_PrivateFake(void) {}\n")
+        with open(fb, "w", encoding="utf-8") as fh:
+            fh.write("void f(void) { LHL_PrivateFake(); }\n")
+        rc, rep, _ = run_validator([fa, fb])
+        hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+        if rc == 1 and "L6" in hit:
+            print("PASS L6-static-cross-file: 跨文件调用 static 函数拦截 L6")
+        else:
+            failures.append(f"L6-static-cross-file: rc={rc} hit={hit}")
+            print("FAIL L6-static-cross-file")
+
+    # R11：putchar 调用与 fputc 原型不得骗过 R11
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        fa = os.path.join(td, "put_call.c")
+        fb = os.path.join(td, "fputc_proto.c")
+        with open(fa, "w", encoding="utf-8") as fh:
+            fh.write("int main(void) { LHL_IWDG_Stop(); putchar('a'); printf(\"hi\"); while (1) {} }\n")
+        with open(fb, "w", encoding="utf-8") as fh:
+            fh.write("int fputc(int ch, void *f);\nint main(void) { LHL_IWDG_Stop(); printf(\"hi\"); while (1) {} }\n")
+        _, ra, _ = run_validator([fa])
+        _, rb, _ = run_validator([fb])
+        ha = {f["rule"] for f in (ra or {}).get("findings", [])}
+        hb = {f["rule"] for f in (rb or {}).get("findings", [])}
+        if "R11" in ha and "R11" in hb:
+            print("PASS R11-putchar-and-fputc-proto: putchar 调用与 fputc 原型仍报 R11")
+        else:
+            failures.append(f"R11-putchar-and-fputc-proto: ha={ha} hb={hb}")
+            print("FAIL R11-putchar-and-fputc-proto")
+
+    # R7：LHL_GetTick 时间戳超时不误报
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "tick.c")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(
+                "void f(void) { unsigned int t0 = LHL_GetTick(); "
+                "while (LHL_UART_GetFlag(0, 1) == 0) { if ((LHL_GetTick() - t0) > 100U) break; } }\n"
+            )
+        _, rep, _ = run_validator([fp])
+        hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+        if "R7" not in hit:
+            print("PASS R7-tick-timeout-ok: LHL_GetTick 时间戳超时不误报 R7")
+        else:
+            failures.append(f"R7-tick-timeout-ok: hit={hit}")
+            print("FAIL R7-tick-timeout-ok")
+
+    # L13：跨文件 DAC_VOLTAGE_MODE 与 AIN9 互斥拦截
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        fa = os.path.join(td, "dac.c")
+        fb = os.path.join(td, "adc.c")
+        with open(fa, "w", encoding="utf-8") as fh:
+            fh.write("void f(void) { d.DAC_Mode = DAC_VOLTAGE_MODE; }\n")
+        with open(fb, "w", encoding="utf-8") as fh:
+            fh.write("void g(void) { a.AINP = ADC0_AINP_AIN9; }\n")
+        rc, rep, _ = run_validator([fa, fb])
+        hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+        if rc == 1 and "L13" in hit:
+            print("PASS L13-cross-file: 跨文件电压模式与 AIN9 互斥拦截 L13")
+        else:
+            failures.append(f"L13-cross-file: rc={rc} hit={hit}")
+            print("FAIL L13-cross-file")
+
+    # L11：struct/union 字段声明不误报
+    extra_checks += 1
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "struct_hal.c")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write("typedef struct { int HAL_Mode; } Cfg_t;\n")
+        rc, rep, _ = run_validator([fp])
+        hit = {f["rule"] for f in (rep or {}).get("findings", [])}
+        if rc == 0 and "L11" not in hit:
+            print("PASS L11-struct-field-decl-no-fp: 结构体字段声明不误报 L11")
+        else:
+            failures.append(f"L11-struct-field-decl-no-fp: rc={rc} hit={hit}")
+            print("FAIL L11-struct-field-decl-no-fp")
+
+    # evals 运行器严格断言回归（重复 ID 与空 query 必被拒绝）
+    extra_checks += 1
+    evals_dir = os.path.join(HERE, "..", "..", "evals")
+    if evals_dir not in sys.path:
+        sys.path.insert(0, evals_dir)
+    import run_eval_checks  # type: ignore
+    bad_dup = {
+        "skill": "lh32m0g3xx",
+        "evaluations": [
+            {"id": "S1", "category": "c", "skills": ["lh32m0g3xx"], "query": "q1",
+             "expected_behavior": ["e1"], "forbidden_rationalizations": ["f1"]},
+            {"id": "S1", "category": "c", "skills": ["lh32m0g3xx"], "query": "q2",
+             "expected_behavior": ["e2"], "forbidden_rationalizations": ["f2"]},
+        ],
+    }
+    bad_empty_q = {
+        "skill": "lh32m0g3xx",
+        "evaluations": [
+            {"id": "S1", "category": "c", "skills": ["lh32m0g3xx"], "query": "   ",
+             "expected_behavior": ["e1"], "forbidden_rationalizations": ["f1"]},
+        ],
+    }
+    if run_eval_checks.validate_evals_data(bad_dup, "lh32m0g3xx") and run_eval_checks.validate_evals_data(bad_empty_q, "lh32m0g3xx"):
+        print("PASS evals-runner-rejects-bad-spec: 重复 ID 与空 query 均被拦截")
+    else:
+        failures.append("evals-runner-rejects-bad-spec: 未能拦截重复 ID 或空 query")
+        print("FAIL evals-runner-rejects-bad-spec")
+
     # L15：必查 LHL_StatusTypeDef 返回值入口裸调拦截，带检查放行
     extra_checks += 1
     with tempfile.TemporaryDirectory() as td:
@@ -584,8 +763,8 @@ def main():
                               capture_output=True, text=True, encoding="utf-8")
     p_ver = subprocess.run([sys.executable, "-B", VALIDATOR, "--version"],
                            capture_output=True, text=True, encoding="utf-8")
-    if p_noarg.returncode == 2 and p_badinc.returncode == 2 and p_ver.returncode == 0 and "1.2.0" in p_ver.stdout:
-        print("PASS cli-exit2-and-version: 无参数/无效 --inc 返回 2 且 --version=1.2.0")
+    if p_noarg.returncode == 2 and p_badinc.returncode == 2 and p_ver.returncode == 0 and "1.2.1" in p_ver.stdout:
+        print("PASS cli-exit2-and-version: 无参数/无效 --inc 返回 2 且 --version=1.2.1")
     else:
         failures.append(f"cli-exit2-and-version: noarg={p_noarg.returncode}, badinc={p_badinc.returncode}, ver={p_ver.stdout.strip()}")
         print("FAIL cli-exit2-and-version")

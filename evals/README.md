@@ -7,7 +7,7 @@
 - 运行器：`evals/run_eval_checks.py`
 - 夹具：`evals/fixtures/`（`s2_red.c`/`s2_green.c`、`s3_red.c`/`s3_green.c`、`s4_red.c`/`s4_green.c` 与配套最小 `lh32m0xx_lhl.h`）
 - 覆盖范围：
-  - `evals.json` Schema 完整性与 `validate_lh32.py --version`（`1.2.0`）版本号同步校验；
+  - `evals.json` Schema 完整性（含 ID 唯一性、非空字符串与非空列表断言）与 `validate_lh32.py --version`（`1.2.1`）版本号同步校验；
   - **S2**：`R17`（缺 MANIFEST）+ `L8`（误改 Keil `QSPI_IRQHandler`）+ `L1`（漏 IWDG）RED 拦截 vs GREEN 放行；
   - **S3**：`L1`（P-01 漏 IWDG）+ `L15`（裸调 `LHL_DAC_Init`）RED 拦截 vs GREEN 放行；
   - **S4**：`L10`（P-11 调用未实现符号 `LHL_UART_FlushData`）+ `L12`（P-12 调用 `LHL_ADC_GetPending(ADC_0, ADC_IT_RDY)`）RED 拦截 vs GREEN 放行。

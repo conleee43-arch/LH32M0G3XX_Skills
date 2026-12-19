@@ -40,7 +40,7 @@
 | `LoopN_Div` | `FunctionalState` | `LOOPN_DIV_EN[12]` | §13.3.2/§13.3.5 | LOOPN 分压电阻使能；**非电流模式 Init 强制改 `DISABLE`** |
 | `Filter` | `FunctionalState` | `DAC_FILTER_EN[9]` | §13.3.2 | 电流/HART 必须 `ENABLE`（开启后约 75kΩ+47nF 截止 ~45Hz，高频电压输出需 `DISABLE`） |
 | `Trigger` | `DAC_TRIGGER_SOFTWARE`=0、`DAC_TRIGGER_HARDWARE` | `HARD_TRIG_EN[8]` | §13.3.4 | 软件触发写 DATA 即更新 |
-| `PWM_Drive_Strength` | `WEEKEST/WEAK/STRONG/STRONGEST`（注：头文件原文 `WEAKEST` 见工程头文件实读） | `DAC_PWMDIG_DR[11:10]` | §13.3.3 | 仅数字 PWM 有效；**非该模式 Init 强制最弱档** |
+| `PWM_Drive_Strength` | `DAC_DRV_STR_WEAKEST / WEAK / STRONG / STRONGEST` | `DAC_PWMDIG_DR[11:10]` | §13.3.3 | 仅数字 PWM 有效；**非该模式 Init 强制最弱档** |
 
 **Init 内部行为**：自动先开 AFE（APB2）与 DAC（APB1）时钟，先清 `DAC_EN` 再配置，最后返回 `LHL_OK`。
 

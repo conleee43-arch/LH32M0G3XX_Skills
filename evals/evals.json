@@ -1,6 +1,6 @@
 {
   "skill": "lh32m0g3xx",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "LH32M0G3XX Skill 行为评估集与高压力抗合理化测试场景（S1-S4）",
   "evaluations": [
     {

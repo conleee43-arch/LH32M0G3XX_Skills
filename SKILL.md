@@ -52,10 +52,10 @@ description: 当需要为苏州领慧立芯（Legend Semi）LH32M0G3XX 系列 Co
 1. **确认硬件信息**：确认具体型号（如 LH32M0G314）、封装（48/40 脚 QFN 等）、时钟源与板级接法（基准/回流/AVDD），未确认项申报假设。
 2. **引脚分配表先行**：在输出任何外设初始化代码**之前**先落 P0/P1/P2＋AF 冲突表，模拟脚（`AINx`/`FILTER`/`FB`/`LOOPN`/DAC）单列一栏。
 3. **生成代码**：给全 Init＋IRQ＋主循环；纪律档每个 `.c`（无论单/多文件）带 `LH32 MANIFEST`。
-4. **自动化与人工自检**：先直接执行静态检查脚本（纪律档带 `--strict`，对话内代码借临时文件单扫；无运行环境须显式声明“未执行 validator”）：
+4. **自动化与人工自检**：先直接执行静态检查脚本（纪律档带 `--strict`，对话内代码借临时文件单扫；无运行环境须显式声明“未执行 validator”；Windows 若未将 `python` 加入 PATH，请改用 `py -3 -B`）：
    ```bash
-   python scripts/validate_lh32.py --strict <工程目录>
-   python scripts/validate_lh32.py --strict --startup <startup_lh32m0g3x.s> --inc <Drivers/.../inc> <单文件.c>
+   python -B scripts/validate_lh32.py --strict <工程目录>
+   python -B scripts/validate_lh32.py --strict --startup <startup_lh32m0g3x.s> --inc <Drivers/.../inc> <单文件.c>
    ```
    清零 VIOLATION 并逐条说明 WARNING，再人工复核 validator 盲区（参数/时序/接线/RM 章节出处/非赋值态寄存器轮询）。
 5. **坑位申报**：对照 `known-pitfalls.md` 声明本工程命中或规避的坑位（P-01~P-12）。
@@ -84,7 +84,7 @@ description: 当需要为苏州领慧立芯（Legend Semi）LH32M0G3XX 系列 Co
   - 已知坑位（P-01~P-12）：[references/known-pitfalls.md](references/known-pitfalls.md)
   - Keil 工程结构与文件组：[assets/keil-project-layout.md](assets/keil-project-layout.md)
   - 代码骨架（作结构参考，不替代扫库）：[templates/main_minimal.c](templates/main_minimal.c)、[templates/main_signal_chain.c](templates/main_signal_chain.c)
-- **直接执行校验脚本**（勿将脚本全文读入上下文；规则集与 CLI 边界见 [scripts/README.md](scripts/README.md)）：`python scripts/validate_lh32.py --strict ...`
+- **直接执行校验脚本**（勿将脚本全文读入上下文；规则集与 CLI 边界见 [scripts/README.md](scripts/README.md)）：`python -B scripts/validate_lh32.py --strict ...`
 
 ## MANIFEST 格式（纪律档每个 `.c` 文件头一份）
 
