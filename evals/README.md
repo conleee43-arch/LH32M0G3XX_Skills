@@ -7,7 +7,7 @@
 - 运行器：`evals/run_eval_checks.py`
 - 夹具：`evals/fixtures/`（`s2_red.c`/`s2_green.c`、`s3_red.c`/`s3_green.c`、`s4_red.c`/`s4_green.c` 与配套最小 `lh32m0xx_lhl.h`）
 - 覆盖范围：
-  - `evals.json` Schema 完整性（含 ID 唯一性、非空字符串与非空列表断言）与 `validate_lh32.py --version`（`1.2.3`）版本号同步校验；
+  - `evals.json` Schema 完整性（含 ID 唯一性、非空字符串与非空列表断言）与 `validate_lh32.py --version`（`1.2.4`）版本号同步校验；
   - RED/GREEN 用例均采用 **`VIOLATION` 与 `WARNING` 双精确集合断言**（禁止额外未申报命中）：
   - **S2**：RED 精确命中 `VIOLATION={'L1','L8','R17'}` / `WARNING=∅` vs GREEN 精确 `∅` / `∅`；
   - **S3**：RED 精确命中 `VIOLATION={'L1','L15'}` / `WARNING={'R10'}` vs GREEN 精确 `∅` / `WARNING={'R10'}`（**显式申报**：S3 夹具使用无 `lib/` 的 `INC_DEFAULT` 夹具，故未执行库内自开时钟豁免而精确放行预期 `R10` WARNING）；

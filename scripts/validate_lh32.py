@@ -17,7 +17,7 @@ import re
 import sys
 
 # ---------------------------------------------------------------- 版本与常量配置
-VERSION = "1.2.3"
+VERSION = "1.2.4"
 VALID_TRACKS = {"lhl-api", "lhl-api+reg", "reg-direct"}
 REQUIRED_MANIFEST_FIELDS = ("module", "track", "mcu", "manual", "pins", "vectors", "clocks", "depends")
 MANIFEST_NONE_VALUES = {"(none)", "none", "-"}
@@ -305,30 +305,45 @@ def extract_includes(raw_text):
                 state = "code"
             i += 1; continue
     cleaned = "".join(out)
-    incs = set()
+    incs = []
+    seen = set()
     for m in re.finditer(r'(?m)^\s*#\s*include\s*[<"]([^>"]+)[>"]', cleaned):
         inc = m.group(1).strip().replace("\\", "/")
-        incs.add(os.path.basename(inc).lower())
+        if inc and inc not in seen:
+            seen.add(inc)
+            incs.append(inc)
     return incs
 
 
-def is_in_define_line(code, pos):
-    """判断 pos 是否位于预处理 #define 行（含续行）内。"""
+def is_define_macro_name(code, pos):
+    """仅当 pos 处标识符紧跟 '#define ' 作为宏名本身时返回 True（不跳过宏替换体）。"""
     line_start = code.rfind("\n", 0, pos) + 1
-    if re.match(r"[ \t]*#\s*define\b", code[line_start:pos]):
-        return True
-    cur = line_start
-    while cur > 0:
-        prev_end = cur - 1
-        prev_start = code.rfind("\n", 0, prev_end) + 1
-        prev_line = code[prev_start:prev_end]
-        if prev_line.rstrip().endswith("\\"):
-            if re.match(r"[ \t]*#\s*define\b", prev_line):
-                return True
-            cur = prev_start
+    return bool(re.match(r"^[ \t]*#\s*define[ \t]+$", code[line_start:pos]))
+
+
+def strip_void_casts(text):
+    """括号感知剥除 (void)(...) 与 (void)ident（含逗号表达式 (void)(1, st)）。"""
+    out = list(text)
+    for m in re.finditer(r"\(\s*void\s*\)", text):
+        j = m.end()
+        while j < len(text) and text[j] in " \t\r\n":
+            j += 1
+        if j < len(text) and text[j] == "(":
+            close = match_delim(text, j, "(", ")")
+            if close > j:
+                for k in range(m.start(), close + 1):
+                    if out[k] != "\n":
+                        out[k] = " "
         else:
-            break
-    return False
+            mi = re.match(r"[A-Za-z_][A-Za-z0-9_]*", text[j:])
+            if mi:
+                end_i = j + mi.end()
+                tail = text[end_i:].lstrip()
+                if not tail or tail[0] in ";,)":
+                    for k in range(m.start(), end_i):
+                        if out[k] != "\n":
+                            out[k] = " "
+    return "".join(out)
 
 
 def strip_attributes(prefix):
@@ -729,25 +744,59 @@ def _check_parent_ide_subdirs(parent_dir):
 
 
 def has_none_mix(val):
-    """判断字段值是否将 (none)/none 与有效内容混写（整值 (none)/none/- 视为合法空声明）。"""
+    """判断字段值是否将 (none)/none/- 与有效内容混写（整值 (none)/none/- 视为合法空声明）。"""
     s = (val or "").strip()
     if not s or s.lower() in MANIFEST_NONE_VALUES:
         return False
-    return bool(re.search(r"(?:\(\s*none\s*\)|(?:^|[\s,;，；])none(?=$|[\s,;，；]))", s, re.I))
+    return bool(re.search(
+        r"(?:\(\s*none\s*\)|(?:^|[\s,;，；])(?:none|-)(?=$|[\s,;，；]))", s, re.I))
 
 
-def reachable_headers(sf, header_inc_graph):
-    """返回 sf 直接或间接 #include 到的头文件 basename 小写集合（若 sf 本身为 .h 亦包含自身）。"""
+def resolve_include_path(src_path, spec, header_by_key, headers_by_basename, search_roots):
+    """按路径语义解析 #include：带路径严格校验（禁回退 basename）；裸文件名优先同目录与搜索根，同名冲突返回 None。"""
+    spec_norm = spec.strip().replace("\\", "/")
+    if not spec_norm:
+        return None
+    src_dir = os.path.dirname(os.path.realpath(src_path))
+    if "/" in spec_norm:
+        cands = [os.path.normpath(os.path.join(src_dir, spec_norm))]
+        for root in search_roots:
+            cands.append(os.path.normpath(os.path.join(root, spec_norm)))
+        for c in cands:
+            key = os.path.normcase(os.path.realpath(c))
+            if key in header_by_key:
+                return header_by_key[key]
+        return None
+    # 裸文件名：同目录优先 → 搜索根 → 仅当全工程唯一同名头文件时放行
+    local = os.path.normcase(os.path.realpath(os.path.join(src_dir, spec_norm)))
+    if local in header_by_key:
+        return header_by_key[local]
+    for root in search_roots:
+        rc = os.path.normcase(os.path.realpath(os.path.join(root, spec_norm)))
+        if rc in header_by_key:
+            return header_by_key[rc]
+    matches = headers_by_basename.get(spec_norm.lower(), [])
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
+def reachable_headers(sf, header_inc_map, header_by_key, headers_by_basename, search_roots):
+    """按真实路径 BFS 返回 sf 直接或间接 #include 到的头文件 realpath 集合（若 sf 本身为 .h 亦包含自身）。"""
     seen = set()
     if sf.path.lower().endswith(".h"):
-        seen.add(os.path.basename(sf.path).lower())
-    queue = list(sf.includes)
+        seen.add(os.path.normcase(os.path.realpath(sf.path)))
+    queue = []
+    for spec in sf.include_specs:
+        target = resolve_include_path(sf.path, spec, header_by_key, headers_by_basename, search_roots)
+        if target is not None:
+            queue.append(target)
     while queue:
         cur = queue.pop(0)
         if cur in seen:
             continue
         seen.add(cur)
-        queue.extend(header_inc_graph.get(cur, ()))
+        queue.extend(header_inc_map.get(cur, ()))
     return seen
 
 
@@ -842,7 +891,13 @@ def find_startup(inputs, toolchain_info=None):
     def sort_key(item):
         tier, depth, cand = item
         parent_dir = os.path.basename(os.path.dirname(cand)).upper()
-        return (tier, 0 if parent_dir == wanted else 1, depth, cand)
+        if parent_dir in ("IAR", "EWARM"):
+            cand_tc = "IAR"
+        elif parent_dir in ("KEIL", "MDK", "MDK-ARM"):
+            cand_tc = "KEIL"
+        else:
+            cand_tc = ""
+        return (tier, 0 if cand_tc == wanted else 1, depth, cand)
     ordered = sorted(best.values(), key=sort_key)
     return ordered[0][2]
 
@@ -1033,7 +1088,8 @@ class SourceFile:
         self.raw = text
         code, self.comments = neutralize(self.raw)
         self.code = blank_if0(code)
-        self.includes = extract_includes(self.raw)
+        self.include_specs = extract_includes(self.raw)
+        self.includes = {os.path.basename(s).lower() for s in self.include_specs}
         self.funcs = extract_functions(self.code)
         self.globals = extract_globals(self.code, self.funcs)
         self.manifests = parse_manifests(blank_if0(self.raw))
@@ -1219,12 +1275,12 @@ def check_file(sf, ctx, findings):
                         "R17", path, man["duplicates"][0][1],
                         f"MANIFEST 存在重复字段：{', '.join(dup_keys)}"))
                 fields = man.get("fields", {})
-                for nm_key in ("pins", "vectors", "clocks", "depends", "regdirect"):
+                for nm_key in REQUIRED_MANIFEST_FIELDS + ("regdirect",):
                     nm_val = fields.get(nm_key, "")
                     if has_none_mix(nm_val):
                         findings.append(Finding(
                             "R17", path, man["line"],
-                            f"MANIFEST {nm_key} 不可将 (none)/none 与有效内容混写：{nm_val}"))
+                            f"MANIFEST {nm_key} 不可将 (none)/none/- 与有效内容混写：{nm_val}"))
                 missing = [k for k in REQUIRED_MANIFEST_FIELDS
                            if not fields.get(k, "").strip()]
                 if missing:
@@ -1391,11 +1447,13 @@ def check_file(sf, ctx, findings):
     }
     sf_declared = ctx["file_declared"].get(sf.path, set())
     included_hdr_syms = set()
-    for hname in reachable_headers(sf, ctx["header_inc_graph"]):
-        included_hdr_syms.update(ctx["header_symbols_by_name"].get(hname, ()))
+    for hkey in reachable_headers(
+            sf, ctx["header_inc_map"], ctx["header_by_key"],
+            ctx["headers_by_basename"], ctx["search_roots"]):
+        included_hdr_syms.update(ctx["header_symbols_by_path"].get(hkey, ()))
     extra_declared = (included_hdr_syms | sf_declared) - ctx["unimpl_apis"] - other_c_static
 
-    # L6：API 编造拦截（仅放行白名单、外部定义、本文件定义/原型/宏、以及直接或间接 #include 的头文件符号）
+    # L6：API 编造拦截（仅放行白名单、外部定义、本文件定义/原型/宏、以及按路径真实 #include 的头文件符号；检查宏替换体）
     if ctx["allowlist"] is not None:
         l6_allowed = (
             ctx["allowlist"]
@@ -1405,7 +1463,7 @@ def check_file(sf, ctx, findings):
         )
         for m in API_CALL_RE.finditer(code):
             name = m.group(1)
-            if is_in_define_line(code, m.start()):
+            if is_define_macro_name(code, m.start()):
                 continue
             if name in l6_allowed:
                 continue
@@ -1418,11 +1476,11 @@ def check_file(sf, ctx, findings):
                 f"{name} 不在工程 inc/*.h 声明名单内，按无 API 处理"
                 "（走寄存器直操并标注，或核对函数名）"))
 
-    # L10：声明未实现符号拦截（排除外部链接实现、本文件 static 实现及原型声明）
+    # L10：声明未实现符号拦截（排除外部链接实现、本文件 static 实现及原型声明；检查宏替换体）
     if ctx["unimpl_apis"]:
         for m in SDK_CALL_RE.finditer(code):
             name = m.group(1)
-            if is_in_define_line(code, m.start()):
+            if is_define_macro_name(code, m.start()):
                 continue
             if name not in ctx["unimpl_apis"] or name in allowed_defined:
                 continue
@@ -1640,9 +1698,7 @@ def check_file(sf, ctx, findings):
                 if m_var:
                     var_name = m_var.group(1)
                     rest = f.body[semi_pos + 1:]
-                    cleaned_rest = re.sub(
-                        r"\(\s*void\s*\)\s*\(?\s*" + re.escape(var_name) + r"\s*\)?(?=\s*(?:[;,)]|$))",
-                        " ", rest)
+                    cleaned_rest = strip_void_casts(rest)
                     if not re.search(r"\b" + re.escape(var_name) + r"\b(?!\s*=(?!=))", cleaned_rest):
                         findings.append(Finding(
                             "L15", path, sf.line(f.body_start + m.start()),
@@ -1674,17 +1730,13 @@ def check_project(sources, ctx, findings):
                 f"向量 {name} 多份定义（首份在 {places[0][0]}:"
                 f"{places[0][1]}）"))
 
-    # R11：printf 重定向（仅认非 static 函数体 fputc/__io_putchar/putchar，或使用 printf 的文件直接/间接 include 了定义 LHL_UART_PRINTF 的 lh32m0xx_lhl.h）
+    # R11：printf 重定向（仅认非 static 函数体 fputc/__io_putchar/putchar，或按真实路径直接/间接 include 定义 LHL_UART_PRINTF 的 lh32m0xx_lhl.h）
     printf_sites = []
     has_ext_redirect = False
     has_static_fputc = False
-    has_umbrella_macro = False
+    umbrella_keys = set()
     other_file_macro = False
-    header_inc_graph = {}
     for sf in sources:
-        if sf.path.lower().endswith(".h"):
-            bname = os.path.basename(sf.path).lower()
-            header_inc_graph.setdefault(bname, set()).update(sf.includes)
         m = re.search(r"\bprintf\s*\(", sf.code)
         if m:
             printf_sites.append((sf, sf.line(m.start())))
@@ -1696,33 +1748,20 @@ def check_project(sources, ctx, findings):
                     has_ext_redirect = True
         if re.search(r"(?m)^\s*#\s*define\s+LHL_UART_PRINTF\b", sf.code):
             if os.path.basename(sf.path).lower() == "lh32m0xx_lhl.h":
-                has_umbrella_macro = True
+                umbrella_keys.add(os.path.normcase(os.path.realpath(sf.path)))
             else:
                 other_file_macro = True
 
-    def _reaches_umbrella(sf_obj):
-        target = "lh32m0xx_lhl.h"
-        if os.path.basename(sf_obj.path).lower() == target:
-            return True
-        seen = set()
-        queue = list(sf_obj.includes)
-        while queue:
-            cur = queue.pop(0)
-            if cur == target:
-                return True
-            if cur in seen:
-                continue
-            seen.add(cur)
-            queue.extend(header_inc_graph.get(cur, ()))
-        return False
-
     if printf_sites and not has_ext_redirect:
-        if has_umbrella_macro:
+        if umbrella_keys:
             for sf_p, pline in printf_sites:
-                if not _reaches_umbrella(sf_p):
+                reached = reachable_headers(
+                    sf_p, ctx["header_inc_map"], ctx["header_by_key"],
+                    ctx["headers_by_basename"], ctx["search_roots"])
+                if not (reached & umbrella_keys):
                     findings.append(Finding(
                         "R11", sf_p.path, pline,
-                        "检测到 lh32m0xx_lhl.h 定义了 LHL_UART_PRINTF，但当前文件未直接或间接 "
+                        "检测到 lh32m0xx_lhl.h 定义了 LHL_UART_PRINTF，但当前文件未按有效路径直接或间接 "
                         "#include \"lh32m0xx_lhl.h\"（若通过编译器 -D 注入请人工确认）"))
         else:
             p0, l0 = printf_sites[0][0].path, printf_sites[0][1]
@@ -1932,15 +1971,37 @@ def main(argv=None):
     static_in_c_files = {}
     file_declared = {}
     file_macros = {}
-    header_inc_graph = {}
-    header_symbols_by_name = {}
+    search_roots = []
+    seen_roots = set()
+    for p in args.paths:
+        if os.path.isdir(p):
+            rp = os.path.realpath(p)
+            rk = os.path.normcase(rp)
+            if rk not in seen_roots:
+                seen_roots.add(rk)
+                search_roots.append(rp)
+    header_by_key = {}
+    headers_by_basename = {}
+    for sf in sources:
+        if sf.path.lower().endswith(".h"):
+            rk = os.path.normcase(os.path.realpath(sf.path))
+            header_by_key[rk] = rk
+            bn = os.path.basename(sf.path).lower()
+            headers_by_basename.setdefault(bn, []).append(rk)
+    header_inc_map = {}
+    header_symbols_by_path = {}
     filter_en_funcs = {}
     for sf in sources:
         is_hdr = sf.path.lower().endswith(".h")
-        bname = os.path.basename(sf.path).lower()
         if is_hdr:
-            header_inc_graph.setdefault(bname, set()).update(sf.includes)
-            hdr_syms = header_symbols_by_name.setdefault(bname, set())
+            rk = os.path.normcase(os.path.realpath(sf.path))
+            resolved_deps = set()
+            for spec in sf.include_specs:
+                dep = resolve_include_path(sf.path, spec, header_by_key, headers_by_basename, search_roots)
+                if dep is not None:
+                    resolved_deps.add(dep)
+            header_inc_map.setdefault(rk, set()).update(resolved_deps)
+            hdr_syms = header_symbols_by_path.setdefault(rk, set())
         else:
             hdr_syms = None
         f_decls = set()
@@ -1959,7 +2020,7 @@ def main(argv=None):
             if hdr_syms is not None:
                 hdr_syms.add(mm.group(1))
         for ma in API_CALL_RE.finditer(sf.code):
-            if is_in_define_line(sf.code, ma.start()):
+            if is_define_macro_name(sf.code, ma.start()):
                 continue
             paren = sf.code.index("(", ma.start())
             close = match_delim(sf.code, paren, "(", ")")
@@ -1976,8 +2037,11 @@ def main(argv=None):
            "globals": globals_all,
            "external_defined_in_project": external_defined_in_project,
            "static_in_c_files": static_in_c_files,
-           "header_inc_graph": header_inc_graph,
-           "header_symbols_by_name": header_symbols_by_name,
+           "search_roots": search_roots,
+           "header_by_key": header_by_key,
+           "headers_by_basename": headers_by_basename,
+           "header_inc_map": header_inc_map,
+           "header_symbols_by_path": header_symbols_by_path,
            "file_declared": file_declared,
            "file_macros": file_macros,
            "filter_en_funcs": filter_en_funcs,

@@ -45,6 +45,9 @@ void SystemClock_Config(void);
 void GPIO_Config(void);
 void UART0_Config(void);
 
+/* Private variable ----------------------------------------------------------*/
+static volatile uint32_t s_init_fault_code = 0U; /* 故障码（供调试器查看）：1U = UART0_Init 失败 */
+
 /* Functions -----------------------------------------------------------------*/
 int main(void)
 {
@@ -140,8 +143,12 @@ void UART0_Config(void)
     UART_InitStructure.UART_Parity     = UART_Parity_None;
     if (LHL_UART_Init(pUART0, &UART_InitStructure) != LHL_OK)
     {
+        /* 故障诊断：记录故障码并以 100ms 快闪提示（若板级避让 P0.0，须同步更换诊断脚） */
+        s_init_fault_code = 1U;
         while(1)
         {
+            LHL_GPIO_TogglePin(TEMPLATE_LED_PORT, TEMPLATE_LED_PIN);
+            LHL_Delay_uS(100000UL);
         }
     }
 }

@@ -1,6 +1,6 @@
 # LH32M0G3XX Validator 使用指南与规则集
 
-`validate_lh32.py`（当前版本 `1.2.3`）是纯标准库 Python 3 跨平台静态纪律检查器（UTF-8 无 BOM，且启动时自动将 stdout/stderr `reconfigure` 为 UTF-8 防非 UTF-8 管道崩溃），负责实现本 skill 的硬约束静态门禁，覆盖 **31 条规则**（R1–R3, R5–R11, R13–R17, R99, L1–L15）。
+`validate_lh32.py`（当前版本 `1.2.4`）是纯标准库 Python 3 跨平台静态纪律检查器（UTF-8 无 BOM，且启动时自动将 stdout/stderr `reconfigure` 为 UTF-8 防非 UTF-8 管道崩溃），负责实现本 skill 的硬约束静态门禁，覆盖 **31 条规则**（R1–R3, R5–R11, R13–R17, R99, L1–L15）。
 
 向量表运行时解析目标工程的 `startup_lh32m0g3x.s`（若同目录含 `.ewp` 且无 `.uvprojx`，自动优先 IAR 启动文件）；`L6` 白名单运行时解析目标工程 `inc/*.h`；`R10` 自开时钟豁免名单与 `L10` 声明未实现（UNIMPL）拦截名单运行时解析 `inc` 同级 `lib/*.c`。
 
@@ -49,14 +49,14 @@ python -B scripts/tests/run_rule_tests.py
 | R14 | VIOLATION | MANIFEST `pins` 跨文件冲突（含 `AINx`/`FILTER`/`FB`/`LOOPN`/`DAC_OUT`） |
 | R15 | VIOLATION | MANIFEST `vectors` 跨文件重复 |
 | R16 | VIOLATION | 文件必须为 UTF-8 无 BOM 编码（硬约束 9） |
-| R17 | VIOLATION（仅 `--strict`） | 纪律档每个 `.c` 文件头须且仅带 **1 个**完整 `LH32 MANIFEST`（位于首个 `#include`/声明/函数之前、不在 `#if 0` 内、禁双块、无重复键、必填 **8 字段** `module/track/mcu/manual/pins/vectors/clocks/depends` 并校验内容语义防 `banana` 占位、全字段禁 `(none)`/`none` 混写、`track` 合法且与 `regdirect:` 双向一致） |
+| R17 | VIOLATION（仅 `--strict`） | 纪律档每个 `.c` 文件头须且仅带 **1 个**完整 `LH32 MANIFEST`（位于首个 `#include`/声明/函数之前、不在 `#if 0` 内、禁双块、无重复键、必填 **8 字段** `module/track/mcu/manual/pins/vectors/clocks/depends` 并校验内容语义防 `banana` 占位、全字段含 `manual`/`mcu` 禁 `(none)`/`none`/孤立 `-` 混写、`track` 合法且与 `regdirect:` 双向一致） |
 | R99 | VIOLATION | 输入文件或目录不存在/不可读，或未扫描到任何 `.c/.h` 源文件（拒空目录假绿） |
 | L1 | VIOLATION | `main()` 前 1/3 须见 `LHL_IWDG_Stop(` 或 `Start`（前 1/3）+ `Reload`（`main` 内） |
 | L2 | VIOLATION | 赋值语境 `= DAC_CURRENT_MODE`（含强转）所在函数体（或其直接调用链）及顶层结构体初始化块须见 `.Filter = ENABLE`（含强转）或 `DAC_CTRL_DAC_FILTER_EN_Pos`（比较语境 `==`/`!=` 与纯常量不误报） |
 | L3 | WARNING | `DAC_VOLTAGE_MODE` 申报：`FB`(QFN40 pin23) 短接 DAC(QFN40 pin17)、`AIN9` 不可作 ADC 输入 |
 | L4 | WARNING | 同工程 `LHL_ADC_StartExcitationCurrent` 与 `DAC_CURRENT_MODE` 共现，申报回流分离 |
 | L5 | WARNING（`--strict` 升 VIOLATION） | `pXXX->REG` 赋值形态所在函数内（或函数前 3 行内）须见 `REG-DIRECT:` 注释且含 `§` |
-| L6 | VIOLATION | `LHL_/MACL_/MIO_` 调用名须在工程 `inc/*.h` 声明名单内（仅放行全工程外部链接函数、本文件定义/原型/宏、以及直接/间接 `#include` 的头文件声明/`static inline`/宏；支持后置 `__attribute__((weak))` 等修饰；未 include 的头文件声明、跨文件调用他处 `.c` `static` 及 `L10` UNIMPL 符号仍拦截） |
+| L6 | VIOLATION | `LHL_/MACL_/MIO_` 调用名须在工程 `inc/*.h` 声明名单内（仅放行全工程外部链接函数、本文件定义/原型/宏、以及按**真实路径**直接/间接 `#include` 的头文件声明/`static inline`/宏；带路径 `#include` 严格校验不回退 basename、同名头冲突不误放行；`#define` 宏替换体内的编造调用同样拦截；支持后置 `__attribute__((weak))` 等修饰） |
 | L7 | WARNING | 电压模式语境（`DAC_VOLTAGE_MODE` 或 `LHL_DAC_SetRange(`）下 `DAC_VOLTAGE_RANGE_5V` 申报 `AVDD > 5.02V` |
 | L8 | VIOLATION | `QSPI_IRQHandler`/`QSPI_IRQHandlern` 拼写须与所用 startup 一致 |
 | L9 | WARNING | 应用文件定义 `SysTick_Handler` 且未见 `LHL_IncTick(`，提示与 LHL tick 冲突风险 |
@@ -65,14 +65,14 @@ python -B scripts/tests/run_rule_tests.py
 | L12 | WARNING | 调用 `LHL_ADC_GetPending(..., ADC_IT_RDY)` 存在 SDK 缺陷（恒返回 `SET`，见 P-12） |
 | L13 | VIOLATION | 全工程（同文件或跨文件）同时存在 `DAC_VOLTAGE_MODE` 与 `AIN9`（代码枚举或 MANIFEST `pins:`，P-03 硬件互斥） |
 | L14 | VIOLATION / WARNING | 括号感知切参；`EXC_CURRENT_AIN*` 不在白名单（VIOLATION）；`EXC_CURRENT_AIN10` 与 DAC `FILTER/HART` 共现（VIOLATION）；`LH32M0G314` 使用 `EXC_CURRENT_AIN11`（VIOLATION；未标明型号时 WARNING，按 Datasheet Pre.D 明确仅 QFN40 无 `AIN11`，QFN32 pin22 与 QFN48 pin28 均引出） |
-| L15 | VIOLATION | 动态合并工程 `inc/*.h` 全部返回 `LHL_StatusTypeDef` 的入口 API（豁免常规看门狗首行 `LHL_IWDG_Stop`/`LHL_IWDG_Start`）：语句级拦截裸调、`(void)`/`(void)(...)`、三元左右分支裸丢弃、`!`/`~` 一元取反裸丢弃、`case`/`do`/顶层及括号逗号裸丢弃、含括号包裹的复合表达式 `(x ? call : 0)`/`(g(1), call)`/`(st = call)`/`(!call)`、局部赋值未读及 `(void)st;`/`(void)st, g(1);` 假消费 |
+| L15 | VIOLATION | 动态合并工程 `inc/*.h` 全部返回 `LHL_StatusTypeDef` 的入口 API（豁免常规看门狗首行 `LHL_IWDG_Stop`/`LHL_IWDG_Start`）：语句级拦截裸调、`(void)`/`(void)(...)`、三元左右分支裸丢弃、`!`/`~` 一元取反裸丢弃、`case`/`do`/顶层及括号逗号裸丢弃、含括号包裹的复合表达式 `(x ? call : 0)`/`(g(1), call)`/`(st = call)`/`(!call)`、局部赋值未读及 `(void)st;`/`(void)st, g(1);`/`(void)(1, st);` 假消费 |
 
 ## 诚实边界（纯正则静态检查器的天然限制）
 
 - **查纪律不查逻辑**：本脚本基于正则、括号配对与标识符集进行静态检查，不做完整 C 预处理、AST 解析、指针别名或跨过程数据流分析，不替代 Keil 编译与上板实测。
 - **`L15` 数据流边界**：不追踪将返回值写入结构体成员/全局/出参指针（如 `ctx.st = LHL_DAC_Init(...)`）或作为实参传给上层辅助函数（如 `check(LHL_DAC_Init(...))`）后是否被真正检查，此类合法 C 写法不强行误报，需人工复核。
 - **`L2` 别名边界**：跨函数调用 helper 启用 `Filter = ENABLE` 时，无法证明 helper 与调用方操作的是同一 `DAC_InitTypeDef` 实例指针；仅作调用链级静态提示。
-- **`startup` 与工具链识别边界**：已改为仅按启动文件的**直接父目录名**精确区分 `KEIL`/`IAR`（不受上层路径含 `keil`/`iar` 污染）；输入目录本地启动文件（`tier=0`）优先于祖先回溯（`tier=1`），**同一 `tier` 内工具链偏好优先于目录深度 `depth`**。单文件校验不递归扫描所在目录的无关子目录（仅查同目录直系文件、同目录标准 IDE 子目录及无工程文件时紧邻父目录的标准 IDE 子目录），绝不误扫兄弟工程或无关子工程 `.ewp`。以下三种情形请显式传入 `--startup` 指向目标启动文件：① **单工程双 IDE**（同含 `.uvprojx` 与 `.ewp`，默认优先 KEIL 并在 `notes` 显式提示）；② **非标准 IDE 目录层级**（工程文件既不在扫描范围也不在标准 IDE 子目录中）；③ **多工程根树/混合目录**。
+- **`startup` 与工具链识别边界**：已改为仅按启动文件的**直接父目录名**归一化区分 `KEIL`/`MDK`/`MDK-ARM` 与 `IAR`/`EWARM`（不受上层路径含 `keil`/`iar` 污染）；输入目录本地启动文件（`tier=0`）优先于祖先回溯（`tier=1`），**同一 `tier` 内工具链偏好优先于目录深度 `depth`**。单文件校验不递归扫描所在目录的无关子目录（仅查同目录直系文件、同目录标准 IDE 子目录及无工程文件时紧邻父目录的标准 IDE 子目录），绝不误扫兄弟工程或无关子工程 `.ewp`。以下三种情形请显式传入 `--startup` 指向目标启动文件：① **单工程双 IDE**（同含 `.uvprojx` 与 `.ewp`，默认优先 KEIL 并在 `notes` 显式提示）；② **非标准 IDE 目录层级**（工程文件既不在扫描范围也不在标准 IDE 子目录中）；③ **多工程根树/混合目录**。
 - **`L5` 与 `R7` 盲区**：`L5` 只拦截 `pXXX->REG = ...` 赋值形态（只读寄存器轮询与强转指针直操不触发，需人工复核标注）；`R7` 循环体若出现任意 `timeout`/`count`/`max`/`limit`/`GetTick` 即放行，超时分支是否真正安全（不返 `0.0f` 假值）仍需人工审查；无界排空循环仍会被预警（建议加次数上限防 RX 噪声/溢流卡死）。
 - **条件编译**：仅抹除字面量 `#if 0` 分支，未知 `#ifdef` 两分支均保留，可能对互斥分支内的重复 ISR 误报 `R2`。
 - **模板对比提醒**：`templates/main_minimal.c` 与 `templates/main_signal_chain.c` 为二选一骨架，将整个 `templates/` 目录合扫会因同时占用 `P0.0`/`P0.1`/`P0.2` 而触发 `R14`；请分别单扫验证。单文件扫模板（不带例程配置入口头 `lh32m0xx_lhl.h`）时，因模板不再在 `.c` 内伪定义 `LHL_UART_PRINTF`，会如实报告 1 条 `R11` WARNING（`0 VIOLATION`）；带例程配置入口头 `lh32m0xx_lhl.h` 合扫后清零（注意：`SKIP_DIRS` 会跳过 `Drivers/`，整目录扫描时 `lh32m0xx_lhl.h` 须位于例程目录，或单文件校验时显式传入）。

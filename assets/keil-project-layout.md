@@ -44,9 +44,9 @@
 注意（对应 P-08）：
 - 完整 `lib/` 实存 **23 个 `.c`**，`MIO_TM1622B` 工程组加了 22 个（未加或单列 `xlink.c`），部分 `PWM`/`DAC` 例程包仅带 **21 个 `.c`**（缺 `mio.c`/`xlink.c`）。遇到链接报错，先核查“文件是否在 `lib/`”与“工程组里是否已加入”。
 - **两类头文件角色与归属说明（勿混称“伞形头”）**：
-  - **外设汇总伞形头**：`Drivers/LHL/LH32M0G3x/inc/lh32m0g3x_lhl_config.h`——真正集中 `#include` 全部 23 个外设驱动头文件；
-  - **例程配置入口头**：`Example/LH32M0G3x/<例程名>/lh32m0xx_lhl.h`——归属各例程私有目录，定义封装宏、`USE_LHL_DRIVERS`、`LHL_UART_PRINTF`、时钟宏并 `#include "lh32m0g3x_lhl_config.h"`。`LHL_UART_PRINTF` 必须定义在 `lh32m0xx_lhl.h`（或编译器 `-D` 选项）中，才能控制独立编译单元 `lh32m0g3x_lhl.c` 的 `fputc` 条件编译开关。
-  - **独立快照与 `validator` 联动**：若某些独立提取快照中存在 `Drivers/lh32m0xx_lhl.h`，仅为参考副本；由于 `validate_lh32.py` 的 `SKIP_DIRS` 会跳过 `Drivers/`，整目录扫描时不会扫到 `Drivers/lh32m0xx_lhl.h`（会导致 `R11` 报警）。新建工程须放回例程目录，单文件校验时须显式把 `lh32m0xx_lhl.h` 作为额外路径传入。
+  - **外设汇总伞形头**：`Drivers/LHL/LH32M0G3x/inc/lh32m0g3x_lhl_config.h`——在 `#ifdef USE_LHL_DRIVERS` 条件块内集中 `#include` **22 个外设驱动头文件 + 1 个公共定义头 `sdk_mio_common.h`**（共 23 条）；`lh32m0g3x_owi.h` 另在 `#ifdef USE_LHL_OWI` 下按需开启。同时自带 `SYS_VALUE`/`HSI_VALUE`/`LSI_VALUE`/`LSE_VALUE`/`HSE_VALUE` 的 `#ifndef` 默认时钟宏（`:29–43`），并反向 `#include "lh32m0xx_lhl.h"`。
+  - **例程配置入口头**：`Example/LH32M0G3x/<例程名>/lh32m0xx_lhl.h`——归属各例程私有目录（经 Keil `IncludePath` 的 `..\` 被应用与 `lh32m0g3x_lhl_config.h` 共同包含），用于提供例程级封装宏（`QFN48_PKG`/`QFN40_PKG`/`QFN32_PKG`）、`USE_LHL_DRIVERS`、`LHL_UART_PRINTF` 及对默认时钟宏的覆写。`LHL_UART_PRINTF` 必须定义在 `lh32m0xx_lhl.h`（或编译器 `-D` 选项）中，才能控制独立编译单元 `lh32m0g3x_lhl.c` 的 `fputc` 条件编译开关。
+  - **独立驱动包快照与 `validator` 联动**：若独立提取的驱动包把 `lh32m0xx_lhl.h` 放在 `Drivers/lh32m0xx_lhl.h`，由于 `validate_lh32.py` 的 `SKIP_DIRS` 会跳过 `Drivers/`，整目录扫描时不会扫到该文件（会导致 `R11` 报警）。新建工程须将该配置入口头移回 `Example/LH32M0G3x/<例程名>/`，单文件校验时须显式把 `lh32m0xx_lhl.h` 作为额外路径传入。
 - 按需裁剪未用外设 `.c` 时须在工程说明记录，不可静默删减。
 
 - **组 `startup`**：`Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s` ＋ `Device/LH32M0G3x/system_lh32m0g3x.c`。向量名以此启动文件为唯一真源（硬约束 8）。
