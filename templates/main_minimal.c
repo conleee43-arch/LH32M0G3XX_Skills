@@ -5,25 +5,19 @@
  *   - 整体结构、SystemClock_Config（4MHz 变体）、GPIO_Config、UART0_Config：
  *     LH32M0G-DAC-VOUT/Example/LH32M0G3x/Template_Minimal/main.c（原样抽取）
  *   - IWDG 首行处理与注释：同上文件 main() 首行（三工程同款范式）
- * 改写点：模板化处理——加 LH32 MANIFEST 块、业务占位符 @@ ... @@；
+ * 改写点：模板化处理——加 3 行文件头、业务占位符 @@ ... @@；
  *   LHL_UART_PRINTF 须在例程配置入口头 lh32m0xx_lhl.h（或编译宏 -D）中定义；
  *   原例程函数体仅按纪律补齐 LHL_UART_Init 返回值检查，其余未改动。
  * 使用：复制到目标工程 Example 目录改名 main.c，按 @@ @@ 填业务；
- *   时钟如需 16MHz 见 references/clock-rcc.md 变体 B。
+ *   时钟如需 16MHz 见 references/pins-clock.md 变体 B。
  * 编码：UTF-8 无 BOM（与厂商文件头口径一致）。
  ******************************************************************************/
 
-/* === LH32 MANIFEST ===
-module: main_minimal
-track: lhl-api
-mcu: LH32M0G314
-manual: RM PreB §17.3.1, §4, §20
-pins: P0.0 (LED, GPIO_OUT), P0.1 (UART0_RX, AF_SIN0), P0.2 (UART0_TX, AF_SOUT0)
-vectors: (none)
-clocks: RCC_SYSCLK_SRC_HSI_DIV2, RCC_SYSCLK_DIV4
-regdirect: (none)
-depends: lh32m0g3x_iwdg.c, lh32m0g3x_rcc.c, lh32m0g3x_gpio.c, lh32m0g3x_uart.c, lh32m0g3x_lhl.c
-=== END MANIFEST === */
+/* LH32 文件头
+ * module: main_minimal
+ * pins: P0.0 (LED, GPIO_OUT), P0.1 (UART0_RX, AF_SIN0), P0.2 (UART0_TX, AF_SOUT0)
+ * vectors: (none)
+ */
 
 /* Includes ------------------------------------------------------------------*/
 #include "lh32m0xx_lhl.h"

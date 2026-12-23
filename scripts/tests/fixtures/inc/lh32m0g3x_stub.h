@@ -1,11 +1,9 @@
-/* test fixture: L6 whitelist source（无同级 lib/，R10 不做库内豁免） */
+/* 单测夹具：模拟工程 inc 头文件（声明名单来源） */
+#ifndef LH32M0G3X_STUB_H
+#define LH32M0G3X_STUB_H
+typedef enum { LHL_OK = 0, LHL_ERROR = 1 } LHL_StatusTypeDef;
+LHL_StatusTypeDef LHL_Real_Init(void *cfg);
+void LHL_Real_Run(void);
 void LHL_IWDG_Stop(void);
-void LHL_IWDG_Start(void);
-void LHL_IWDG_Reload(void);
-void LHL_Delay_uS(unsigned int us);
-void LHL_GPIO_Init(void *port, void *cfg);
-int  LHL_DAC_Init(void *cfg);
-void LHL_DAC_SetRange(int range);
-void LHL_ADC_StartExcitationCurrent(int src, int range, int ch);
-int  LHL_UART_GetFlag(void *uart, unsigned int flag);
-void MACL_Reset(void);
+void LHL_Unimpl_Flush(void); /* 声明未实现，lib 里故意不给定义 */
+#endif

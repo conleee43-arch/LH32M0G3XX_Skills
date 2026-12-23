@@ -17,17 +17,11 @@
  * 编码：UTF-8 无 BOM（LF）。
  ******************************************************************************/
 
-/* === LH32 MANIFEST ===
-module: main_signal_chain
-track: lhl-api
-mcu: LH32M0G314
-manual: RM PreB §17.3.1, §4, §20, §12, §13.3.1, §13.3.2
-pins: P0.0 (LED, GPIO_OUT), P0.1 (UART0_RX, AF_SIN0), P0.2 (UART0_TX, AF_SOUT0), AIN0 (ADC0_AINP, ANALOG), AIN1 (ADC0_AINM, ANALOG), DAC_OUT (VDAC, QFN40 pin17, ANALOG), FILTER (HART_FLT, QFN40 pin24, ANALOG), FB (CURRENT_FB, QFN40 pin23, ANALOG), LOOPN (Loop-, ANALOG)
-vectors: (none)
-clocks: RCC_SYSCLK_SRC_HSI_DIV2, RCC_SYSCLK_DIV4, RCC_APB2ENR_AFEEN/ADC0EN (库内开启), RCC_APB1ENR_DACEN (库内开启)
-regdirect: (none)
-depends: lh32m0g3x_iwdg.c, lh32m0g3x_rcc.c, lh32m0g3x_gpio.c, lh32m0g3x_uart.c, lh32m0g3x_adc.c, lh32m0g3x_dac.c, lh32m0g3x_lhl.c
-=== END MANIFEST === */
+/* LH32 文件头
+ * module: main_signal_chain
+ * pins: P0.0 (LED, GPIO_OUT), P0.1 (UART0_RX, AF_SIN0), P0.2 (UART0_TX, AF_SOUT0), AIN0 (ADC0_AINP, ANALOG), AIN1 (ADC0_AINM, ANALOG), DAC_OUT (VDAC, QFN40 pin17, ANALOG), FILTER (HART_FLT, QFN40 pin24, ANALOG), FB (CURRENT_FB, QFN40 pin23, ANALOG), LOOPN (Loop-, ANALOG)
+ * vectors: (none)
+ */
 /* 注：QFN40 pin24 与 AIN10 复用（启用滤波/HART 时禁作 ADC/IEXC）；pin23 与 AIN9 复用（切换电压模式时移除 LOOPN，FB 短接 DAC_OUT 且 AIN9 禁作 ADC 输入） */
 
 /* Includes ------------------------------------------------------------------*/

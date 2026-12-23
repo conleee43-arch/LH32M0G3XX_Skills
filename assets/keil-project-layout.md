@@ -1,4 +1,4 @@
-# keil-project-layout —— Keil 工程组织（三工程实测）
+# keil-project-layout —— Keil 工程组织（三工程源码核对）
 
 > 来源：三份官方例程的 `.uvprojx` 与目录实读。**全量 `Drivers/LHL/LH32M0G3x/lib/` 实存 23 个 `.c`**（含 `lh32m0g3x_xlink.c`）；`MIO_TM1622B` 工程组 `lhl` 默认加入其中 **22 个**（`xlink.c` 按需加入），而 `PWM`/`DAC` 例程包快照仅带 **21 个**（缺 `mio.c`/`xlink.c`）。与目标工程实物不一致时以实物为准并申报。
 
@@ -18,7 +18,7 @@
     └── KEIL/<例程名>.uvprojx    # Keil 工程文件（.uvoptx 为用户选项文件）
 ```
 
-## `.uvprojx` 关键设定（MIO_TM1622B 实测）
+## `.uvprojx` 关键设定（MIO_TM1622B 工程源码核对）
 
 | 项 | 值 |
 |---|---|
@@ -46,10 +46,10 @@
 - **两类头文件角色与归属说明（勿混称“伞形头”）**：
   - **外设汇总伞形头**：`Drivers/LHL/LH32M0G3x/inc/lh32m0g3x_lhl_config.h`——在 `#ifdef USE_LHL_DRIVERS` 条件块内集中 `#include` **22 个外设驱动头文件 + 1 个公共定义头 `sdk_mio_common.h`**（共 23 条）；`lh32m0g3x_owi.h` 另在 `#ifdef USE_LHL_OWI` 下按需开启。同时自带 `#ifndef` 默认时钟宏（`:29–43`：`HSI_VALUE = 32 MHz`、`LSI_VALUE = 32 kHz`、`LSE_VALUE = 32.768 kHz`、`HSE_VALUE = 8 MHz`、**`SYS_VALUE = ((HSI_VALUE/2)/8) = 2 MHz`**），并反向 `#include "lh32m0xx_lhl.h"`。
   - **例程配置入口头**：`Example/LH32M0G3x/<例程名>/lh32m0xx_lhl.h`——归属各例程私有目录（经 Keil `IncludePath` 的 `..\` 被应用与 `lh32m0g3x_lhl_config.h` 共同包含），用于提供例程级封装宏（`QFN48_PKG`/`QFN40_PKG`/`QFN32_PKG`）、`USE_LHL_DRIVERS`、`LHL_UART_PRINTF` 及对默认时钟宏的覆写。`LHL_UART_PRINTF` 必须定义在 `lh32m0xx_lhl.h`（或编译器 `-D` 选项）中，才能控制独立编译单元 `lh32m0g3x_lhl.c` 的 `fputc` 条件编译开关。
-  - **驱动层副本路径、扁平快照对应与 `SYS_VALUE` 差 8 倍区分**：三层厂商 SDK 布局中与 `inc/`、`lib/` 同级的驱动层参考副本位于 `Drivers/LHL/LH32M0G3x/lh32m0xx_lhl.h`（本仓库本地提取的扁平驱动快照对应 `Drivers/lh32m0xx_lhl.h`）。**两份头/副本间时钟宏存在显著差异**：驱动层参考副本 `lh32m0xx_lhl.h`（`:24,29`）硬定义 `SYS_VALUE = 16 MHz`、`HSE_VALUE = 32 MHz`，而 `lh32m0g3x_lhl_config.h`（`:38–43`）的 `#ifndef` 默认兜底为 `SYS_VALUE = ((HSI_VALUE/2)/8) = 2 MHz`、`HSE_VALUE = 8 MHz`——两者 **`SYS_VALUE` 相差 8 倍**、`HSE_VALUE` 相差 4 倍。新建工程或精简例程 `lh32m0xx_lhl.h` 时，必须逐项核对 `SYS_VALUE`/`HSE_VALUE` 与 `system_lh32m0g3x.c` 及板载晶振一致，不可混用驱动层副本或误删时钟宏触发静默 8 倍回退。另 `validate_lh32.py` 的 `SKIP_DIRS` 会跳过 `Drivers/`，例程配置入口头须置于 `Example/LH32M0G3x/<例程名>/`，单文件校验时须显式将 `lh32m0xx_lhl.h` 作为额外路径传入。
+  - **驱动层副本与 `SYS_VALUE` 差 8 倍区分**：三层厂商 SDK 布局中与 `inc/`、`lib/` 同级的驱动层参考副本位于 `Drivers/LHL/LH32M0G3x/lh32m0xx_lhl.h`。**编译侧排除机制**：Keil IncludePath 只含 `Drivers\LHL\LH32M0G3x\inc` 与例程目录 `..\`、不含驱动层目录 `Drivers\LHL\LH32M0G3x` 本身，所以驱动层副本不参与编译，生效的是例程目录副本。**两份头/副本间时钟宏存在显著差异**：驱动层参考副本 `lh32m0xx_lhl.h`（`:24,29`）硬定义 `SYS_VALUE = 16 MHz`、`HSE_VALUE = 32 MHz`，而 `lh32m0g3x_lhl_config.h`（`:38–43`）的 `#ifndef` 默认兜底为 `SYS_VALUE = ((HSI_VALUE/2)/8) = 2 MHz`、`HSE_VALUE = 8 MHz`——两者 **`SYS_VALUE` 相差 8 倍**、`HSE_VALUE` 相差 4 倍。新建工程或精简例程 `lh32m0xx_lhl.h` 时，必须逐项核对 `SYS_VALUE`/`HSE_VALUE` 与 `system_lh32m0g3x.c` 及板载晶振一致，不可混用驱动层副本或误删时钟宏触发静默 8 倍回退。
 - 按需裁剪未用外设 `.c` 时须在工程说明记录，不可静默删减。
 
-- **组 `startup`**：`Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s` ＋ `Device/LH32M0G3x/system_lh32m0g3x.c`。向量名以此启动文件为唯一真源（硬约束 8）。
+- **组 `startup`**：`Device/LH32M0G3x/KEIL/startup_lh32m0g3x.s` ＋ `Device/LH32M0G3x/system_lh32m0g3x.c`。向量名以此启动文件为唯一真源（硬约束 6）。
 
 ## 新建工程检查单
 
